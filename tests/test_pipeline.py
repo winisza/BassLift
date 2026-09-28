@@ -135,3 +135,34 @@ def test_midi_export_has_tempo_map():
     g = make_grid(offset=0.0)
     q = rhythm.quantize([note(0.0, 0.4, 28)], g, "16")
     assert notation.notes_to_midi_b64(q, g)
+
+
+# ── tabulatura jako dane (renderer SVG) ──────────
+def test_tab_data_eighths_and_rest_fill_the_bar():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(i * 0.25, i * 0.25 + 0.2, 28) for i in range(4)], g, "16")  # 4 ósemki E1
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    assert d["strings"] == ["G", "D", "A", "E"] and d["bars"] == 1
+    assert [(n["pos"], n["kind"], n["string"], n["fret"]) for n in d["notes"]] == \
+        [(i * 0.5, "eighth", 3, 0) for i in range(4)]  # struna E na dole, pusta
+    assert [(r["pos"], r["kind"]) for r in d["rests"]] == [(2.0, "half")]
+
+
+def test_tab_data_fingering_matches_ascii_and_values():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.75, 36), note(0.75, 1.0, 40)], g, "16")  # ćwierćnuta z kropką + ósemka
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    expected = notation.fingering([36, 40], notation.tuning_to_midi(["E", "A", "D", "G"]))
+    assert [(n["string"], n["fret"]) for n in d["notes"]] == [(3 - s, f) for s, f in expected]
+    assert (d["notes"][0]["kind"], d["notes"][0]["dots"]) == ("quarter", 1)
+    assert d["notes"][1]["kind"] == "eighth"
+
+
+def test_tab_data_three_four_and_empty_bar():
+    g = make_grid(offset=0.0, bpb=3)
+    q = rhythm.quantize([note(0.0, 0.4, 28), note(3.0, 3.4, 33)], g, "16")  # takty 1 i 3 (2 pusty)
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    assert d["beats_per_bar"] == 3 and d["bars"] == 3
+    assert [n["bar"] for n in d["notes"]] == [0, 2]
+    empty = [r for r in d["rests"] if r["bar"] == 1]
+    assert [(r["pos"], r["kind"], r["dots"]) for r in empty] == [(0.0, "half", 1)]  # pełny takt 3/4

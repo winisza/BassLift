@@ -29,7 +29,8 @@ ROOT_DIR = Path(__file__).parent
 
 @app.get("/")
 def index():
-    return FileResponse(ROOT_DIR / "web_gui.html")
+    # Bez tego WKWebView (BassLift.app) potrafi godzinami pokazywać interfejs sprzed aktualizacji
+    return FileResponse(ROOT_DIR / "web_gui.html", headers={"Cache-Control": "no-cache"})
 
 
 # Serwuj logo/ i fonts/ (czcionki lokalnie, żeby wygląd nie zależał od internetu)

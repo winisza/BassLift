@@ -158,7 +158,11 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 ### Bass → Tablature
 
-Upload a song, pick options, hit run. The progress bar shows the real progress of separation and pitch tracking. Output is an ASCII tab plus optional MIDI / MusicXML / isolated bass WAV. Built-in audio players let you listen to the original track and separated stems directly in the browser.
+The window works like a desktop app: settings and the run button in a sidebar, the result filling the rest of the window, the metronome in a bar at the bottom — no page scrolling. Choose or drop a song (anywhere on the window), pick options, hit run. The progress bar shows the real progress of separation and pitch tracking.
+
+The tab is drawn like in a score — strings as a staff, fret numbers on the lines, rhythm (stems, beams, rests) below — and re-flows to the width of the window. Copy and .txt give the same tab as plain text; optional MIDI / MusicXML / isolated bass WAV. Built-in audio players let you listen to the original track and separated stems.
+
+Shortcuts: ⌘O choose a file, ⌘↵ run, ⌘+ / ⌘− / ⌘0 zoom (Ctrl instead of ⌘ on Windows/Linux). In a narrow browser window (phone, tablet) the layout switches to a single scrolling column.
 
 After a result is shown, changing the threshold, grid, tuning or export options re-computes the tab in well under a second (no new separation); switching the engine re-runs only the pitch tracker.
 

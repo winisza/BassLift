@@ -124,8 +124,9 @@ def main(on_ready: Optional[Callable] = None):
     threading.Thread(target=server.run, daemon=True, name="uvicorn").start()
 
     bridge = Bridge(base_url)
-    window = webview.create_window("BassLift", html=SPLASH, js_api=bridge, width=1100, height=920,
-                                   min_size=(720, 600), background_color="#111520")
+    # poziome okno; minimum > progu układu pionowego (900 px), więc zawsze układ desktopowy
+    window = webview.create_window("BassLift", html=SPLASH, js_api=bridge, width=1280, height=820,
+                                   min_size=(960, 620), background_color="#111520")
     bridge._window = window
 
     def load_when_ready():
@@ -136,7 +137,8 @@ def main(on_ready: Optional[Callable] = None):
             window.load_html(SPLASH.replace("Uruchamianie…", "Nie udało się uruchomić serwera — "
                                             f"szczegóły w {LOG_DIR / 'basslift.log'}"))
             return
-        window.load_url(base_url + "/?app=1")
+        # jednorazowy parametr omija stronę zapamiętaną przez poprzednią wersję aplikacji
+        window.load_url(f"{base_url}/?app=1&t={int(time.time())}")
         if on_ready:
             threading.Thread(target=on_ready, args=(window,), daemon=True).start()
 

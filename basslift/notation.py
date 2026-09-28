@@ -116,6 +116,64 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
 
 
 # ────────────────────────────────────────────────
+# Tabulatura jako dane do rysowania (renderer SVG w web_gui.html)
+# ────────────────────────────────────────────────
+def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
+             quantize_mode: str = "16") -> Dict:
+    """Nuty z taktem, pozycją (w ćwierćnutach od początku taktu), struną (0 = najwyższa),
+    progiem i wartością rytmiczną + pauzy wypełniające luki. Palcowanie jak w ASCII."""
+    names = [n.strip().upper() or "?" for n in tuning_list[:4]]
+    bpb = grid.beats_per_bar
+    capacity = bpb * DIVISIONS
+    placed, occupied = [], {}
+    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], tuning_to_midi(tuning_list))):
+        if pos is None:  # poza gryfem — pomijane jak w ASCII
+            continue
+        bar, off = divmod(int(round(n["beat"] * DIVISIONS)), capacity)
+        # w takcie rysujemy wartość do jego końca (dalsza część to łuk w MusicXML)
+        dur = min(max(1, int(round(n["beats"] * DIVISIONS))), capacity - off)
+        placed.append({"bar": bar, "pos": round(off / DIVISIONS, 4), "dur": round(dur / DIVISIONS, 4),
+                       "string": 3 - pos[0], "fret": pos[1], **_value(dur)})
+        occupied.setdefault(bar, []).append((off, off + dur))
+    n_bars = max(occupied) + 1 if occupied else 0
+
+    rests = []
+    for bar in range(n_bars):
+        cursor = 0
+        for start, end in sorted(occupied.get(bar, [])) + [(capacity, capacity)]:
+            if start > cursor:
+                rests += [{"bar": bar, "pos": round(p / DIVISIONS, 4), **_value(d)}
+                          for p, d in _rest_pieces(cursor, start)]
+            cursor = max(cursor, end)
+
+    return {"strings": list(reversed(names)), "beats_per_bar": bpb,
+            "subdivision": SUBDIVISIONS.get(quantize_mode, 4), "bars": n_bars, "bpm": grid.bpm,
+            "grid": QUANT_LABELS.get(quantize_mode, "1/16"), "notes": placed, "rests": rests}
+
+
+def _value(divs: int) -> Dict:
+    """Największa wartość rytmiczna mieszcząca się w `divs` (jak nuty w MusicXML)."""
+    _, kind, dots, triplet = next(p for p in PIECES if p[0] <= divs)
+    return {"kind": kind, "dots": dots, "triplet": triplet}
+
+
+def _rest_pieces(start: int, end: int):
+    """Luka [start, end) w podziałach -> (pozycja, długość) pauz; granice ćwierćnut
+    nie są przekraczane w częściach niepełnych, więc rytm czyta się po beatach."""
+    out, cursor = [], start
+    while cursor < end:
+        next_beat = (cursor // DIVISIONS + 1) * DIVISIONS
+        if cursor % DIVISIONS or end - cursor < DIVISIONS:
+            chunk = min(end, next_beat) - cursor           # dopełnienie bieżącej ćwierćnuty
+        else:
+            chunk = (end - cursor) // DIVISIONS * DIVISIONS  # pełne ćwierćnuty razem
+        for piece in _pieces(chunk):
+            out.append((cursor, piece[0]))
+            cursor += piece[0]
+    return out
+
+
+# ────────────────────────────────────────────────
 # MIDI
 # ────────────────────────────────────────────────
 def notes_to_midi_b64(notes: List[Dict], grid: BeatGrid) -> Optional[str]:

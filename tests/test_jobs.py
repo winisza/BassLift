@@ -119,3 +119,10 @@ def test_workdir_stays_in_use_while_a_retranscription_lives(tmp_path, fake_model
         del store._jobs[first.id]            # rodzic wygasł, dziecko wciąż żyje
     assert store.in_use(first.session.workdir.name)
     assert store.get(child.id).session.workdir == first.session.workdir
+
+
+def test_index_is_not_cached_by_the_webview():
+    from fastapi.testclient import TestClient
+    import server
+    r = TestClient(server.app).get("/")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

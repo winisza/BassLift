@@ -14,6 +14,17 @@ Ideas under consideration (no commitments):
 - 5-string bass support (B0 lowest)
 - Web UI hosted version (no local backend needed)
 
+### Changed
+
+- **Desktop-style window** instead of a scrolling page: toolbar, sidebar (file, settings as a form, run, progress), result area filling the window, metronome as a bottom bar; panels resize with the window, only the tab area scrolls; single-column fallback below 900 px (phone, tablet)
+- **Tab drawn like in a score** (SVG): strings as a staff, fret numbers on the lines, TAB clef, time signature, bar numbers, rhythm below the staff (stems, beams, dots, triplets, rests); bars re-flow to the window width on resize. `/extract` and job results include `tab_data` (notes with bar, position, string, fret and note value, plus rests); the ASCII `tab` stays for copy/.txt
+- Drop a file anywhere on the window; shortcuts ⌘O (choose file), ⌘↵ (run), ⌘+ / ⌘− / ⌘0 (zoom, remembered)
+- BassLift.app window 1280×820 by default (minimum 960×620)
+
+### Fixed
+
+- BassLift.app could show the previous version's interface for hours after an update: WKWebView heuristically cached the page (no `Cache-Control`). The page is now served with `Cache-Control: no-cache` and the window loads it with a one-off query parameter
+
 ## [0.4.0] - 2026-09-24
 
 Major update: native macOS app, one-click launcher, rebuilt transcription pipeline (beat tracking, onset-anchored notes, BS-RoFormer separation) with measured accuracy — note F1 on BabySlakh 0.41 → 0.71 — background jobs with real progress, and instant re-transcription.

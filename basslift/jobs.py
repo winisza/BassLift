@@ -194,7 +194,8 @@ class JobStore:
                  grid.bpm, grid.beats_per_bar, result.quantize_mode, result.tuning_cents)
         return {
             "job_id": job.id,
-            "tab": tab,
+            "tab": tab,  # ASCII: schowek i .txt
+            "tab_data": notation.tab_data(result.notes, grid, p["tuning"], result.quantize_mode),
             "bpm": grid.bpm,
             "note_count": len(result.notes),
             "duration": round(result.duration, 1),

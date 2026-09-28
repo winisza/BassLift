@@ -70,6 +70,17 @@ def run(window, out: Path, save_dir: Path):
         report["pills"] = js("[...document.querySelectorAll('#tabMeta .meta-pill')].map(p => p.textContent)")
         tab = js("tabData") or ""
         report["tab_first_lines"] = tab.splitlines()[:6]
+        # tabulatura graficzna: numer progu dla każdej nuty, łamanie wierszy przy zmianie okna
+        report["svg_frets"] = js("document.querySelectorAll('#tabView .t-fret').length")
+        report["tab_notes"] = js("tabDataView ? tabDataView.notes.length : 0")
+        systems = lambda: js("document.querySelectorAll('#tabView .t-num').length")
+        wide = systems()
+        window.resize(960, 700)
+        time.sleep(1.0)
+        report["systems_wide_narrow"] = [wide, systems()]
+        report["page_scrolls"] = js("document.documentElement.scrollHeight > innerHeight")
+        window.resize(1280, 820)
+        time.sleep(0.5)
 
         # z Findera aplikacja startuje bez LANG — pbpaste oddałby wtedy MacRoman zamiast UTF-8
         env = {**os.environ, "LANG": "en_US.UTF-8"}
