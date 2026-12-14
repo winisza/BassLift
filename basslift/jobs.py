@@ -158,7 +158,8 @@ class JobStore:
         source, s.fallback = separation.bass_for_transcription(stems, s.sr)
         separation.save_wav(s.workdir / "source.wav", source, s.sr)
         separation.save_wav(self.cache_dir / f"{job.id}_bass.wav", bass, s.sr)
-        p["bass_file_id"] = f"{job.id}_bass"
+        separation.save_wav(self.cache_dir / f"{job.id}_backing.wav", rest, s.sr)  # do grania z podkładem
+        p["bass_file_id"], p["backing_file_id"] = f"{job.id}_bass", f"{job.id}_backing"
         del stems
         s.analyses[p["engine"]] = tr.analyze(source, s.sr, mix=bass + rest, engine=p["engine"],
                                              slider=p["slider"], on_stage=report)
@@ -166,8 +167,8 @@ class JobStore:
 
     def _run_retranscribe(self, job: Job):
         s, p = job.session, job.params
-        for f in (s.workdir, self.cache_dir / f"{p['bass_file_id']}.wav"):  # używane — nie sprzątaj
-            if f.exists():
+        for f in (s.workdir, *(self.cache_dir / f"{p[k]}.wav" for k in ("bass_file_id", "backing_file_id"))):
+            if f.exists():  # używane — nie sprzątaj
                 os.utime(f)
         if p["engine"] not in s.analyses:  # inny silnik: tylko nowy tor wysokości
             report = self._reporter(job, PITCH_ONLY_STAGES)
@@ -209,6 +210,8 @@ class JobStore:
             "midi_b64": notation.notes_to_midi_b64(result.notes, grid) if p["export_midi"] else None,
             "musicxml_b64": base64.b64encode(xml.encode("utf-8")).decode() if xml else None,
             "bass_download_id": p["bass_file_id"] if p["export_bass"] else None,
+            # odtwarzacz: zawsze, niezależnie od eksportu
+            "audio": {"bass": f"/bass/{p['bass_file_id']}", "backing": f"/bass/{p['backing_file_id']}"},
         }
 
     def _run_separate(self, job: Job):

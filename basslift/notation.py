@@ -9,6 +9,8 @@ import math
 import xml.etree.ElementTree as ET
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
+
 from .rhythm import SUBDIVISIONS, BeatGrid
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
@@ -73,6 +75,64 @@ def fingering(pitches: List[int], open_pitches: List[int]) -> List[Optional[Tupl
 
 
 # ────────────────────────────────────────────────
+# Tonacja i pisownia nut (pięciolinia, MusicXML)
+# ────────────────────────────────────────────────
+# Profile Krumhansla–Kesslera (indeks 0 = tonika)
+KK_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+KK_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+MAJOR_FIFTHS = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5]  # tonika dur (klasa wysokości) -> znaki
+LETTER_PC = [0, 2, 4, 5, 7, 9, 11]                         # C D E F G A H
+SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]                        # F C G D A E H; bemole odwrotnie
+
+
+def estimate_key(notes: List[Dict]) -> Dict:
+    """Tonacja z histogramu klas wysokości ważonego długością nut (Krumhansl–Kessler).
+    Przy mniej niż 8 nutach: bez znaków przy kluczu."""
+    hist = np.zeros(12)
+    for n in notes:
+        hist[n["pitch"] % 12] += max(n.get("beats", 1.0), 0.25)
+    if len(notes) < 8 or hist.std() == 0:
+        return {"fifths": 0, "mode": "major", "tonic": 0}
+    _, tonic, mode = max((np.corrcoef(hist, np.roll(prof, t))[0, 1], t, mode)
+                         for mode, prof in (("major", KK_MAJOR), ("minor", KK_MINOR)) for t in range(12))
+    return {"fifths": MAJOR_FIFTHS[(tonic + 3) % 12 if mode == "minor" else tonic],
+            "mode": mode, "tonic": tonic}
+
+
+def key_alters(fifths: int) -> List[int]:
+    """Znaki przy kluczu dla liter C..H: +1 krzyżyk, -1 bemol."""
+    alters = [0] * 7
+    for letter in (SHARP_ORDER if fifths > 0 else SHARP_ORDER[::-1])[:abs(fifths)]:
+        alters[letter] = 1 if fifths > 0 else -1
+    return alters
+
+
+def spell(pitch: int, key: Dict) -> Tuple[int, int, int]:
+    """MIDI -> (litera 0=C..6=H, alteracja, oktawa). Dźwięki gamy jak w gamie; spoza gamy:
+    białe klawisze bez znaku, czarne z krzyżykiem w tonacjach krzyżykowych (i jako
+    podwyższony VII stopień w moll), w bemolowych z bemolem."""
+    pc = pitch % 12
+    alters = key_alters(key["fifths"])
+    diatonic = [l for l in range(7) if (LETTER_PC[l] + alters[l]) % 12 == pc]
+    if diatonic:
+        letter, alter = diatonic[0], alters[diatonic[0]]
+    elif pc in LETTER_PC:
+        letter, alter = LETTER_PC.index(pc), 0
+    elif key["fifths"] >= 0 or (key["mode"] == "minor" and pc == (key["tonic"] - 1) % 12):
+        letter, alter = LETTER_PC.index(pc - 1), 1
+    else:
+        letter, alter = LETTER_PC.index((pc + 1) % 12), -1
+    return letter, alter, (pitch - alter - LETTER_PC[letter]) // 12 - 1
+
+
+def staff_step(pitch: int, key: Dict) -> Tuple[int, int]:
+    """Bas zapisuje się oktawę wyżej, niż brzmi: (pozycja diatoniczna 7*oktawa+litera, alteracja).
+    W kluczu basowym linie to 18 (G2) … 26 (A3)."""
+    letter, alter, octave = spell(pitch + 12, key)
+    return 7 * octave + letter, alter
+
+
+# ────────────────────────────────────────────────
 # Tabulatura ASCII
 # ────────────────────────────────────────────────
 def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
@@ -120,22 +180,46 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
 # ────────────────────────────────────────────────
 def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
              quantize_mode: str = "16") -> Dict:
-    """Nuty z taktem, pozycją (w ćwierćnutach od początku taktu), struną (0 = najwyższa),
-    progiem i wartością rytmiczną + pauzy wypełniające luki. Palcowanie jak w ASCII."""
+    """Dane do rysowania tabulatury i pięciolinii oraz do odtwarzacza. Palcowanie jak w ASCII.
+
+    Nuta: takt, pozycja (w ćwierćnutach od początku taktu), struna (0 = najwyższa), próg,
+    wartość w swoim takcie (kind/dots/triplet), `tail` — ciąg dalszy w kolejnych taktach,
+    `pieces` — części połączone łukami do zapisu nutowego, `staff` — pozycja na pięciolinii
+    i znak chromatyczny, `pitch`/`start`/`end` — wysokość MIDI i czas w nagraniu.
+    Pauzy wypełniają luki; `beat_times` to czasy kolejnych beatów od „raz” taktu 1."""
     names = [n.strip().upper() or "?" for n in tuning_list[:4]]
     bpb = grid.beats_per_bar
     capacity = bpb * DIVISIONS
+    key = estimate_key(notes)
     placed, occupied = [], {}
     for n, pos in zip(notes, fingering([n["pitch"] for n in notes], tuning_to_midi(tuning_list))):
         if pos is None:  # poza gryfem — pomijane jak w ASCII
             continue
-        bar, off = divmod(int(round(n["beat"] * DIVISIONS)), capacity)
-        # w takcie rysujemy wartość do jego końca (dalsza część to łuk w MusicXML)
-        dur = min(max(1, int(round(n["beats"] * DIVISIONS))), capacity - off)
+        start, length = int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS)))
+        bar, off = divmod(start, capacity)
+        dur = min(length, capacity - off)
+        tail, left, b = [], length - dur, bar + 1  # nuta trzymana przez kreskę taktową
+        while left > 0:
+            d = min(left, capacity)
+            tail.append({"bar": b, "dur": round(d / DIVISIONS, 4), **_value(d)})
+            occupied.setdefault(b, []).append((0, d))
+            left, b = left - d, b + 1
         placed.append({"bar": bar, "pos": round(off / DIVISIONS, 4), "dur": round(dur / DIVISIONS, 4),
-                       "string": 3 - pos[0], "fret": pos[1], **_value(dur)})
+                       "string": 3 - pos[0], "fret": pos[1], **_value(dur), "tail": tail,
+                       "pieces": [{"bar": pb, "pos": round(po / DIVISIONS, 4), **_value(pd)}
+                                  for pb, po, pd in _note_pieces(start, length, capacity)],
+                       "pitch": n["pitch"], "start": n["start"], "end": n["end"]})
         occupied.setdefault(bar, []).append((off, off + dur))
     n_bars = max(occupied) + 1 if occupied else 0
+
+    # Znaki chromatyczne: obowiązują do końca taktu na tej samej pozycji; łuk ich nie powtarza
+    alters, bar_state, state = key_alters(key["fifths"]), None, {}
+    for n in placed:
+        step, alter = staff_step(n["pitch"], key)
+        if n["bar"] != bar_state:
+            bar_state, state = n["bar"], {}
+        n["staff"] = {"step": step, "acc": alter if alter != state.get(step, alters[step % 7]) else None}
+        state[step] = alter
 
     rests = []
     for bar in range(n_bars):
@@ -146,15 +230,34 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
                           for p, d in _rest_pieces(cursor, start)]
             cursor = max(cursor, end)
 
+    beat_times = grid.to_seconds(np.arange(n_bars * bpb + 1, dtype=float))
     return {"strings": list(reversed(names)), "beats_per_bar": bpb,
             "subdivision": SUBDIVISIONS.get(quantize_mode, 4), "bars": n_bars, "bpm": grid.bpm,
-            "grid": QUANT_LABELS.get(quantize_mode, "1/16"), "notes": placed, "rests": rests}
+            "grid": QUANT_LABELS.get(quantize_mode, "1/16"), "notes": placed, "rests": rests,
+            "key": key, "beat_times": [round(float(t), 4) for t in np.atleast_1d(beat_times)]}
 
 
 def _value(divs: int) -> Dict:
     """Największa wartość rytmiczna mieszcząca się w `divs` (jak nuty w MusicXML)."""
     _, kind, dots, triplet = next(p for p in PIECES if p[0] <= divs)
     return {"kind": kind, "dots": dots, "triplet": triplet}
+
+
+def _note_pieces(start: int, length: int, capacity: int):
+    """Nuta [start, start+length) w podziałach -> (takt, pozycja w takcie, długość) części
+    połączonych łukami: osobno w każdym takcie, a w takcie po beatach jak pauzy — chyba że
+    nuta od beatu mieści się w jednej wartości (półnuta, ćwierćnuta z kropką)."""
+    out, cursor, end = [], start, start + length
+    while cursor < end:
+        bar, off = divmod(cursor, capacity)
+        seg_end = min(end - bar * capacity, capacity)
+        if off % DIVISIONS == 0 and any(p[0] == seg_end - off for p in PIECES):
+            parts = [(off, seg_end - off)]
+        else:
+            parts = _rest_pieces(off, seg_end)
+        out += [(bar, o, d) for o, d in parts]
+        cursor = bar * capacity + seg_end
+    return out
 
 
 def _rest_pieces(start: int, end: int):
@@ -212,8 +315,6 @@ PIECES = [(48, "whole", 0, False), (36, "half", 1, False), (24, "half", 0, False
           (18, "quarter", 1, False), (12, "quarter", 0, False), (9, "eighth", 1, False),
           (6, "eighth", 0, False), (4, "eighth", 0, True), (3, "16th", 0, False),
           (2, "16th", 0, True), (1, "32nd", 0, True)]
-STEPS = ["C", "C", "D", "D", "E", "F", "F", "G", "G", "A", "A", "B"]
-ALTER = [0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0]
 
 
 def _pieces(total: int):
@@ -223,17 +324,18 @@ def _pieces(total: int):
         total -= piece[0]
 
 
-def _add_note(measure, pitch: Optional[int], piece, tie_start=False, tie_stop=False):
+def _add_note(measure, spelled: Optional[Tuple[int, int, int]], piece, tie_start=False, tie_stop=False):
     dur, kind, dots, triplet = piece
     note = ET.SubElement(measure, "note")
-    if pitch is None:
+    if spelled is None:
         ET.SubElement(note, "rest")
     else:
+        letter, alter, octave = spelled
         p = ET.SubElement(note, "pitch")
-        ET.SubElement(p, "step").text = STEPS[pitch % 12]
-        if ALTER[pitch % 12]:
-            ET.SubElement(p, "alter").text = "1"
-        ET.SubElement(p, "octave").text = str(pitch // 12 - 1)
+        ET.SubElement(p, "step").text = "CDEFGAB"[letter]
+        if alter:
+            ET.SubElement(p, "alter").text = str(alter)
+        ET.SubElement(p, "octave").text = str(octave)
     ET.SubElement(note, "duration").text = str(dur)
     if tie_stop:
         ET.SubElement(note, "tie", type="stop")
@@ -259,8 +361,10 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid) -> Optional[str]:
         return None
     bpb = grid.beats_per_bar
     capacity = bpb * DIVISIONS
-    events = [(int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS))), n["pitch"])
-              for n in notes]
+    key = estimate_key(notes)
+    # zapis jak w nutach basowych: oktawę wyżej, <transpose> mówi programom, jak to brzmi
+    events = [(int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS))),
+               spell(n["pitch"] + 12, key)) for n in notes]
     n_measures = max(1, math.ceil(max(s + d for s, d, _ in events) / capacity))
 
     root = ET.Element("score-partwise", version="4.0")
@@ -273,13 +377,17 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid) -> Optional[str]:
         if m == 0:
             attrs = ET.SubElement(measure, "attributes")
             ET.SubElement(attrs, "divisions").text = str(DIVISIONS)
-            ET.SubElement(ET.SubElement(attrs, "key"), "fifths").text = "0"
+            ET.SubElement(ET.SubElement(attrs, "key"), "fifths").text = str(key["fifths"])
             time_el = ET.SubElement(attrs, "time")
             ET.SubElement(time_el, "beats").text = str(bpb)
             ET.SubElement(time_el, "beat-type").text = "4"
             clef = ET.SubElement(attrs, "clef")
             ET.SubElement(clef, "sign").text = "F"
             ET.SubElement(clef, "line").text = "4"
+            transpose = ET.SubElement(attrs, "transpose")
+            ET.SubElement(transpose, "diatonic").text = "0"
+            ET.SubElement(transpose, "chromatic").text = "0"
+            ET.SubElement(transpose, "octave-change").text = "-1"
             direction = ET.SubElement(measure, "direction", placement="above")
             metro = ET.SubElement(ET.SubElement(direction, "direction-type"), "metronome")
             ET.SubElement(metro, "beat-unit").text = "quarter"

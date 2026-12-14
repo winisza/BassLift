@@ -6,7 +6,7 @@
 
 Local audio tool that does two things:
 
-1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and generates a 4-string bass tab (with optional MIDI, MusicXML export and isolated bass WAV).
+1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and shows it as 4-string bass tab and/or standard notation in bass clef, with a practice player (backing track without bass, loop, slow-down). Optional MIDI, MusicXML, isolated bass and backing WAV.
 2. **Vocals + Instrumental split** — separates a song into two stems (vocals/drums/bass/other + the rest) and lets you download both as WAV.
 3. **Metronome** — built-in play-along metronome with tap tempo, auto-filled BPM from extraction.
 
@@ -29,7 +29,8 @@ On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windo
 3. **Pitch:** [CREPE](https://github.com/maxrmorrison/torchcrepe) (default, `full` model) or librosa `pyin` (faster, less accurate). The tuning offset of the whole recording is estimated and removed before rounding to notes.
 4. **Notes:** stable-pitch segments are split at bass onsets (repeated notes) and their starts are pulled to the onset (the pitch tracker reacts late).
 5. **Quantization:** to subdivisions of the *detected beats*, not a fixed 60/BPM grid from 0 s. The *Auto* grid picks 1/16 or 1/8T (shuffle) per song.
-6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), drop tunings and B-E-A-D get correct octaves. MIDI export carries a tempo map; MusicXML has ties across bar lines and dotted/triplet values.
+6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), drop tunings and B-E-A-D get correct octaves. MIDI export carries a tempo map; MusicXML has ties across bar lines, dotted/triplet values, the estimated key and bass-clef octave transposition.
+7. **Notation:** key estimated from a duration-weighted pitch-class histogram (Krumhansl–Kessler profiles); notes spelled in that key (sharps in sharp keys and for the minor leading tone, flats otherwise).
 
 Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`), `eval/` (accuracy measurement), `tests/`.
 
@@ -160,9 +161,19 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 The window works like a desktop app: settings and the run button in a sidebar, the result filling the rest of the window, the metronome in a bar at the bottom — no page scrolling. Choose or drop a song (anywhere on the window), pick options, hit run. The progress bar shows the real progress of separation and pitch tracking.
 
-The tab is drawn like in a score — strings as a staff, fret numbers on the lines, rhythm (stems, beams, rests) below — and re-flows to the width of the window. Copy and .txt give the same tab as plain text; optional MIDI / MusicXML / isolated bass WAV. Built-in audio players let you listen to the original track and separated stems.
+The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. Copy and .txt give the tab as plain text; the *Save* menu has .txt, MIDI, MusicXML, isolated bass and backing without bass (WAV).
 
-Shortcuts: ⌘O choose a file, ⌘↵ run, ⌘+ / ⌘− / ⌘0 zoom (Ctrl instead of ⌘ on Windows/Linux). In a narrow browser window (phone, tablet) the layout switches to a single scrolling column.
+**Practice player** under the score:
+
+- track: original, backing without bass (play along), or the isolated bass;
+- a cursor follows the music and highlights the note being played; click anywhere in the score to jump there;
+- drag across bars to loop them (Shift+click extends the loop, double-click loops one bar, click outside or Esc to clear);
+- tempo 50–120% without changing pitch;
+- *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click* adds a click on the detected beats.
+
+Shortcuts: ⌘O choose a file, ⌘↵ run, ⌘+ / ⌘− / ⌘0 zoom (Ctrl instead of ⌘ on Windows/Linux); Space play/pause, ← / → previous / next bar, Esc clear loop.
+
+Switching to *Vocals + Instrumental* and back keeps the result of each mode. In a narrow browser window (phone, tablet) the layout switches to a single scrolling column.
 
 After a result is shown, changing the threshold, grid, tuning or export options re-computes the tab in well under a second (no new separation); switching the engine re-runs only the pitch tracker.
 
@@ -210,6 +221,7 @@ Jobs and their files are kept for 30 minutes after last use. One heavy job runs 
 - Free-time playing (no steady pulse) will produce odd bar lines.
 - With htdemucs, some mixes get the bass assigned to other instruments; BassLift then falls back to the low band, which is less accurate. BS-RoFormer (default) did not show this on the test set.
 - The detection threshold is the most important knob. Start at 40 and adjust to taste.
+- The key is an estimate from the bass line alone; modal or chromatic lines can get a neighbouring key signature (the notes themselves are still right).
 
 ## License
 

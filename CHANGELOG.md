@@ -14,8 +14,17 @@ Ideas under consideration (no commitments):
 - 5-string bass support (B0 lowest)
 - Web UI hosted version (no local backend needed)
 
+### Added
+
+- **Practice mode** under the score: play the original, the backing track without bass, or the isolated bass; a cursor follows the music and the note being played lights up; click the score to jump there, drag across bars for an A–B loop (Shift+click extends it, double-click loops one bar); tempo 50–120% without changing pitch; optional synthesized playback of the transcription on top of the recording (to check it by ear) and a click on the detected beats. Space plays/pauses, ←/→ jump a bar, Esc clears the loop. Track, tempo, synth and click choices are remembered
+- **Standard notation in bass clef**: switch between TAB, notation, and notation + TAB in one system. The key is estimated from the notes (Krumhansl–Kessler profiles) and shown as a key signature; notes are spelled in that key, accidentals last until the bar line, ledger lines, ties across bar lines and system breaks, beams, flags, dots, triplets and rests are drawn. Written an octave above sounding, as usual for bass. The view is remembered
+- Backing track without bass is saved with every extraction (download from the *Save* menu); job results include `audio.bass` / `audio.backing` paths for the player and `tab_data` has `key`, per-note `pitch`, `start`/`end`, `staff`, `pieces`, `tail`, and `beat_times`
+- Detected key shown next to BPM and meter
+
 ### Changed
 
+- MusicXML: key signature from the detected key, notes spelled in that key, written an octave up with an octave-transposition element (so notation programs show bass notation and play the right pitch)
+- Download buttons grouped into one *Save* menu
 - **Desktop-style window** instead of a scrolling page: toolbar, sidebar (file, settings as a form, run, progress), result area filling the window, metronome as a bottom bar; panels resize with the window, only the tab area scrolls; single-column fallback below 900 px (phone, tablet)
 - **Tab drawn like in a score** (SVG): strings as a staff, fret numbers on the lines, TAB clef, time signature, bar numbers, rhythm below the staff (stems, beams, dots, triplets, rests); bars re-flow to the window width on resize. `/extract` and job results include `tab_data` (notes with bar, position, string, fret and note value, plus rests); the ASCII `tab` stays for copy/.txt
 - Drop a file anywhere on the window; shortcuts ⌘O (choose file), ⌘↵ (run), ⌘+ / ⌘− / ⌘0 (zoom, remembered)
@@ -23,6 +32,8 @@ Ideas under consideration (no commitments):
 
 ### Fixed
 
+- Switching to *Vocals + Instrumental* and back no longer discards the bass transcription (and vice versa): each mode keeps its own result, player and re-transcription settings
+- A note held across a bar line was drawn as a rest in the next bar; it is now a tied note
 - BassLift.app could show the previous version's interface for hours after an update: WKWebView heuristically cached the page (no `Cache-Control`). The page is now served with `Cache-Control: no-cache` and the window loads it with a one-off query parameter
 
 ## [0.4.0] - 2026-09-24

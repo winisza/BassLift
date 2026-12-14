@@ -25,6 +25,7 @@
     --text2: #918e88;
     --text3: #5e5f66;
     --red: #d4605c;
+    --play: #e0a96d;   /* kursor odtwarzania i grana nuta */
     --accent-soft: rgba(192,149,108,0.06);
     --accent-glow: rgba(192,149,108,0.4);
     --accent-glow-strong: rgba(192,149,108,0.5);
@@ -49,6 +50,7 @@
     --text2: #5a5347;
     --text3: #857a64;
     --red: #a83a36;
+    --play: #d2541f;
     --accent-soft: rgba(26,42,82,0.06);
     --accent-glow: rgba(26,42,82,0.35);
     --accent-glow-strong: rgba(26,42,82,0.5);
@@ -370,8 +372,9 @@
   .empty-sub { margin-top: 0.4rem; color: var(--text3); }
   .empty-foot { font: 0.78rem var(--mono); color: var(--text3); }
 
+  /* Wynik każdego trybu ma własny obszar — przełączenie zakładki nie kasuje drugiego */
   .tab-output { display: none; flex: 1; flex-direction: column; min-height: 0; }
-  .tab-output.show { display: flex; }
+  .content:not(.vocal) #tabOutput.show, .content.vocal #splitOutput.show { display: flex; }
 
   .result-bar {
     display: flex;
@@ -393,6 +396,33 @@
   }
   .meta-pill.hi { border-color: var(--accent); color: var(--accent); }
   .action-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .menu-wrap { position: relative; }
+  .menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.3rem);
+    z-index: 5;
+    flex-direction: column;
+    min-width: 14rem;
+    padding: 0.3rem;
+    background: var(--bg2);
+    border: 1px solid var(--border2);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 22px rgba(0,0,0,0.35);
+  }
+  .menu.show { display: flex; }
+  .menu-item {
+    background: none;
+    border: none;
+    border-radius: 4px;
+    padding: 0.4rem 0.7rem;
+    text-align: left;
+    font: 0.9rem var(--sans);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .menu-item:hover { background: var(--accent); color: var(--btn-text-on-accent); }
 
   .tab-view {
     flex: 1;
@@ -406,17 +436,54 @@
   .tab-view svg { display: block; }
   .tab-view pre { font: 0.9rem/1.8 var(--mono); white-space: pre; overflow-x: auto; }
 
-  .output-players {
+  /* Tryb „Wokal + Instrumental”: odtwarzacze zajmują obszar wyniku */
+  .output-players { display: flex; flex-direction: column; gap: 1.1rem; padding: 1.4rem; }
+
+  /* Kontrolka segmentowa (widok zapisu, ścieżka odtwarzacza) */
+  .seg {
     display: flex;
-    gap: 1.1rem;
-    padding: 0 1.1rem;
+    padding: 0.15rem;
+    gap: 0.15rem;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .seg button {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 0.22rem 0.65rem;
+    font: 500 0.82rem var(--sans);
+    color: var(--text2);
+    white-space: nowrap;
+  }
+  .seg button:hover:not(:disabled) { color: var(--text); }
+  .seg button.active { background: var(--bg); color: var(--accent); box-shadow: 0 0 0 1px var(--border2); }
+  .seg button:disabled { opacity: 0.35; }
+
+  /* Odtwarzacz pod zapisem */
+  .player {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.9rem;
+    padding: 0.55rem 1.1rem;
     border-top: 1px solid var(--border);
   }
-  .output-players .audio-player { flex: 1; margin: 0.7rem 0; }
-  .output-players:not(:has(.audio-player.show)) { display: none; }
-
-  /* Tryb „Wokal + Instrumental”: odtwarzacze zajmują obszar wyniku */
-  .content.vocal .output-players { flex-direction: column; border-top: none; padding: 1.4rem; }
+  .play-btn {
+    width: 2.3rem; height: 2.3rem; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent); color: var(--btn-text-on-accent);
+    border: none; border-radius: 50%;
+  }
+  .play-btn svg { width: 0.95rem; height: 0.95rem; fill: currentColor; }
+  .play-btn:hover { opacity: 0.88; }
+  .play-time { font: 0.8rem var(--mono); color: var(--text2); min-width: 6.6rem; }
+  .seek { flex: 1; min-width: 8rem; }
+  .player-label { display: flex; align-items: center; gap: 0.45rem; font: 0.75rem var(--mono); color: var(--text3); text-transform: uppercase; letter-spacing: 0.06em; }
+  .player .checkbox-row { font-size: 0.85rem; }
+  .loop-ctl { display: flex; align-items: center; gap: 0.2rem; }
+  .loop-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
   /* Tabulatura (SVG) — kolory z motywu */
   .t-line { stroke: var(--text3); stroke-width: 1; }
@@ -434,6 +501,22 @@
   .t-rest { fill: var(--text2); }
   .t-rest-s { stroke: var(--text2); stroke-width: 1.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
   .t-trip { fill: var(--text2); font-family: var(--sans); font-style: italic; }
+  .t-cont { fill: var(--text2); font-family: var(--sans); font-weight: 600; }
+
+  /* Pięciolinia */
+  .s-line { stroke: var(--text3); stroke-width: 1; }
+  .s-ledger { stroke: var(--text2); stroke-width: 1.2; }
+  .s-head, .s-beam, .s-flag, .s-acc, .s-clef, .s-dot, .s-tie { fill: var(--text); }
+  .s-stem { stroke: var(--text); }
+  .s-acc-s { stroke: var(--text); fill: none; }
+  .s-rests .t-rest { fill: var(--text); }
+  .s-rests .t-rest-s { stroke: var(--text); }
+
+  /* Odtwarzanie: kursor, grana nuta, pętla */
+  .tab-view svg { cursor: default; }
+  .p-cursor { stroke: var(--play); stroke-width: 2; stroke-linecap: round; }
+  .p-loop { fill: var(--accent); opacity: 0.13; }
+  .t-fret.playing, .t-cont.playing, .s-head.playing { fill: var(--play); }
 
   /* Upuszczanie pliku na całe okno */
   .drop-overlay {
@@ -684,27 +767,67 @@ terminal: python run.py</div>
     <div class="tab-output" id="tabOutput">
       <div class="result-bar">
         <div class="tab-meta" id="tabMeta"></div>
+        <div class="seg" id="viewSwitch" role="tablist">
+          <button data-view="tab" class="active">TAB</button>
+          <button data-view="staff" data-i18n="view_staff">Nuty</button>
+          <button data-view="both" data-i18n="view_both">Nuty + TAB</button>
+        </div>
         <div class="action-row">
-          <button class="action-btn mode-bass-only" id="copyBtn" data-i18n="btn_copy">Kopiuj tabulaturę</button>
-          <button class="action-btn mode-bass-only" id="downloadTabBtn" data-i18n="btn_download_tab">Pobierz .txt</button>
-          <button class="action-btn" id="downloadMidiBtn" style="display:none" data-i18n="btn_download_midi">Pobierz MIDI</button>
-          <button class="action-btn" id="downloadMusicXmlBtn" style="display:none" data-i18n="btn_download_musicxml">Pobierz MusicXML</button>
-          <button class="action-btn" id="downloadBassBtn" style="display:none" data-i18n="btn_download_bass">Pobierz bas (WAV)</button>
-          <button class="action-btn" id="downloadTargetBtn" style="display:none">Pobierz</button>
-          <button class="action-btn" id="downloadAccompBtn" style="display:none">Pobierz</button>
+          <button class="action-btn" id="copyBtn" data-i18n="btn_copy">Kopiuj tabulaturę</button>
+          <div class="menu-wrap">
+            <button class="action-btn" id="saveMenuBtn"><span data-i18n="btn_save">Zapisz</span> ▾</button>
+            <div class="menu" id="saveMenu">
+              <button class="menu-item" id="downloadTabBtn" data-i18n="btn_download_tab">Tabulatura (.txt)</button>
+              <button class="menu-item" id="downloadMidiBtn" style="display:none" data-i18n="btn_download_midi">MIDI</button>
+              <button class="menu-item" id="downloadMusicXmlBtn" style="display:none" data-i18n="btn_download_musicxml">MusicXML (nuty)</button>
+              <button class="menu-item" id="downloadBassBtn" style="display:none" data-i18n="btn_download_bass">Izolowany bas (WAV)</button>
+              <button class="menu-item" id="downloadBackingBtn" style="display:none" data-i18n="btn_download_backing">Podkład bez basu (WAV)</button>
+            </div>
+          </div>
         </div>
       </div>
-      <div class="tab-view mode-bass-only" id="tabView"></div>
-      <div class="output-players">
-        <div class="audio-player" id="outputPlayerBass">
-          <div class="audio-player-label" data-i18n="player_bass">Izolowany bas</div>
-          <audio controls id="outputAudioBass" preload="metadata"></audio>
+      <div class="tab-view" id="tabView"></div>
+      <div class="player" id="player">
+        <button class="play-btn" id="playBtn" data-i18n-title="play_hint"></button>
+        <span class="play-time" id="playTime">0:00 / 0:00</span>
+        <input type="range" class="slider seek" id="seekBar" min="0" max="1" step="0.01" value="0" />
+        <div class="seg" id="trackSwitch">
+          <button data-track="mix" class="active" data-i18n="track_mix">Oryginał</button>
+          <button data-track="backing" data-i18n="track_backing">Bez basu</button>
+          <button data-track="bass" data-i18n="track_bass">Bas</button>
         </div>
-        <div class="audio-player" id="outputPlayerTarget">
+        <label class="checkbox-row" data-i18n-title="synth_hint"><input type="checkbox" id="synthToggle" /><span class="checkmark"></span><span data-i18n="player_synth">Syntezator</span></label>
+        <label class="checkbox-row" data-i18n-title="click_hint"><input type="checkbox" id="clickToggle" /><span class="checkmark"></span><span data-i18n="player_click">Klik</span></label>
+        <label class="player-label"><span data-i18n="player_speed">Tempo</span>
+          <select id="speedSelect" class="metro-select">
+            <option value="0.5">50%</option><option value="0.6">60%</option><option value="0.7">70%</option>
+            <option value="0.75">75%</option><option value="0.8">80%</option><option value="0.85">85%</option>
+            <option value="0.9">90%</option><option value="1" selected>100%</option>
+            <option value="1.1">110%</option><option value="1.2">120%</option>
+          </select>
+        </label>
+        <div class="loop-ctl">
+          <button class="action-btn loop-btn" id="loopBtn" data-i18n-title="loop_hint">⟳ Pętla</button>
+          <button class="file-remove" id="loopClear" data-i18n-title="loop_clear" style="display:none">✕</button>
+        </div>
+        <audio id="playerAudio" preload="auto"></audio>
+      </div>
+    </div>
+
+    <div class="tab-output" id="splitOutput">
+      <div class="result-bar">
+        <div class="tab-meta" id="splitMeta"></div>
+        <div class="action-row">
+          <button class="action-btn" id="downloadTargetBtn">Pobierz</button>
+          <button class="action-btn" id="downloadAccompBtn">Pobierz</button>
+        </div>
+      </div>
+      <div class="output-players">
+        <div class="audio-player show" id="outputPlayerTarget">
           <div class="audio-player-label" id="outputTargetLabel">—</div>
           <audio controls id="outputAudioTarget" preload="metadata"></audio>
         </div>
-        <div class="audio-player" id="outputPlayerAccomp">
+        <div class="audio-player show" id="outputPlayerAccomp">
           <div class="audio-player-label" id="outputAccompLabel">—</div>
           <audio controls id="outputAudioAccomp" preload="metadata"></audio>
         </div>
@@ -746,7 +869,7 @@ terminal: python run.py</div>
 <script>
 const $ = id => document.getElementById(id);
 
-const ALL_AUDIO_IDS = ['inputAudio', 'outputAudioBass', 'outputAudioTarget', 'outputAudioAccomp'];
+const ALL_AUDIO_IDS = ['inputAudio', 'playerAudio', 'outputAudioTarget', 'outputAudioAccomp'];
 
 function stopAllAudio() {
   ALL_AUDIO_IDS.forEach(id => {
@@ -779,7 +902,12 @@ const RUN_KEYS = IS_MAC ? '⌘↵' : 'Ctrl+Enter';
 const OPEN_KEYS = IS_MAC ? '⌘O' : 'Ctrl+O';
 let midiBlob = null;
 let musicxmlBlob = null;
+let tabDataView = null;     // tab_data ostatniego wyniku: rysowanie zapisu i odtwarzacz
+let scoreLayout = null;     // położenie taktów i systemów: kursor odtwarzania i klikanie w zapis
+let loop = null;            // pętla odtwarzacza { a, b, on } — takty od 0
 let currentMode = 'bass';   // 'bass' | 'vocal'
+let jobMode = null;         // tryb, w którym uruchomiono trwające zadanie
+let resultFile = { bass: '', vocal: '' };  // nazwa pliku, z którego powstał wynik
 let currentLang = 'pl';
 // GUI serwowane przez backend (run.py) — adres jest znany, nie trzeba nic konfigurować
 const SERVED_BY_BACKEND = location.protocol === 'http:' || location.protocol === 'https:';
@@ -840,10 +968,11 @@ const I18N = {
     btn_run_vocal: '▶ Rozdziel piosenkę',
     btn_copy: 'Kopiuj tabulaturę',
     btn_copied: 'Skopiowano!',
-    btn_download_tab: 'Pobierz .txt',
-    btn_download_midi: 'Pobierz MIDI',
-    btn_download_musicxml: 'Pobierz MusicXML',
-    btn_download_bass: 'Pobierz bas (WAV)',
+    btn_save: 'Zapisz',
+    btn_download_tab: 'Tabulatura (.txt)',
+    btn_download_midi: 'MIDI',
+    btn_download_musicxml: 'MusicXML (nuty)',
+    btn_download_bass: 'Izolowany bas (WAV)',
     status_closed: 'BassLift został zamknięty — uruchom go ponownie',
     inst_header: 'Jak uruchomić BassLift',
     inst_req: 'Wymagania:',
@@ -884,7 +1013,6 @@ const I18N = {
     meta_timesig: 'Metrum: ',
     meta_rec_tuning: 'Nagranie: {x} centów od A=440',
     player_input: 'Podgląd pliku wejściowego',
-    player_bass: 'Izolowany bas',
     player_target: 'Odtwórz {x}',
     player_accomp: 'Odtwórz {x}',
     sec_metronome: 'Metronom',
@@ -897,6 +1025,24 @@ const I18N = {
     timbre_beep: 'Elektroniczny',
     timbre_mechanical: 'Klasyczny mechaniczny',
     timbre_soft: 'Subtelny',
+    view_staff: 'Nuty',
+    view_both: 'Nuty + TAB',
+    btn_download_backing: 'Podkład bez basu (WAV)',
+    meta_key: 'Tonacja: ',
+    play_hint: 'Odtwórz / pauza (spacja); ← → poprzedni / następny takt',
+    track_mix: 'Oryginał',
+    track_backing: 'Bez basu',
+    track_bass: 'Bas',
+    player_synth: 'Syntezator',
+    synth_hint: 'Gra wykryte nuty dźwiękiem basu — słychać, czy transkrypcja się zgadza',
+    player_click: 'Klik',
+    click_hint: 'Metronom zgrany z beatami utworu (także przy zwolnieniu)',
+    player_speed: 'Tempo',
+    loop_off: '⟳ Pętla',
+    loop_bar: '⟳ Takt {a}',
+    loop_bars: '⟳ Takty {a}–{b}',
+    loop_hint: 'Przeciągnij po taktach, aby wybrać pętlę (dwuklik: jeden takt). Kliknięcie w zapis przewija nagranie.',
+    loop_clear: 'Usuń pętlę',
   },
   en: {
     drop_here: 'Drop to load the file',
@@ -950,10 +1096,11 @@ const I18N = {
     btn_run_vocal: '▶ Split the song',
     btn_copy: 'Copy tablature',
     btn_copied: 'Copied!',
-    btn_download_tab: 'Download .txt',
-    btn_download_midi: 'Download MIDI',
-    btn_download_musicxml: 'Download MusicXML',
-    btn_download_bass: 'Download bass (WAV)',
+    btn_save: 'Save',
+    btn_download_tab: 'Tablature (.txt)',
+    btn_download_midi: 'MIDI',
+    btn_download_musicxml: 'MusicXML (notation)',
+    btn_download_bass: 'Isolated bass (WAV)',
     status_closed: 'BassLift has been closed — launch it again',
     inst_header: 'How to run BassLift',
     inst_req: 'Requirements:',
@@ -994,7 +1141,6 @@ const I18N = {
     meta_timesig: 'Time sig: ',
     meta_rec_tuning: 'Recording: {x} cents from A=440',
     player_input: 'Input file preview',
-    player_bass: 'Isolated bass',
     player_target: 'Play {x}',
     player_accomp: 'Play {x}',
     sec_metronome: 'Metronome',
@@ -1007,6 +1153,24 @@ const I18N = {
     timbre_beep: 'Electronic',
     timbre_mechanical: 'Classic mechanical',
     timbre_soft: 'Subtle',
+    view_staff: 'Notation',
+    view_both: 'Notation + TAB',
+    btn_download_backing: 'Backing without bass (WAV)',
+    meta_key: 'Key: ',
+    play_hint: 'Play / pause (Space); ← → previous / next bar',
+    track_mix: 'Original',
+    track_backing: 'No bass',
+    track_bass: 'Bass',
+    player_synth: 'Synth',
+    synth_hint: 'Plays the detected notes with a bass sound, so you can hear whether the transcription is right',
+    player_click: 'Click',
+    click_hint: 'Metronome following the song\'s beats (also when slowed down)',
+    player_speed: 'Speed',
+    loop_off: '⟳ Loop',
+    loop_bar: '⟳ Bar {a}',
+    loop_bars: '⟳ Bars {a}–{b}',
+    loop_hint: 'Drag across bars to choose a loop (double-click: one bar). Click the score to jump there.',
+    loop_clear: 'Clear loop',
   },
 };
 
@@ -1015,6 +1179,9 @@ const t = key => I18N[currentLang][key] || I18N.pl[key] || key;
 function applyLang() {
   document.querySelectorAll('[data-i18n]').forEach(el => {
     el.textContent = t(el.dataset.i18n);
+  });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = t(el.dataset.i18nTitle);
   });
   document.documentElement.lang = currentLang;
   // Update run button label depending on mode
@@ -1025,6 +1192,7 @@ function applyLang() {
     metroBtn.textContent = t('metro_stop');
   }
   $('runHint').textContent = RUN_KEYS;
+  updateLoopUi();
   updateEmptyState();
 }
 
@@ -1071,11 +1239,10 @@ function applyMode() {
     el.style.display = isBass ? 'none' : '';
   });
   $('content').classList.toggle('vocal', !isBass);
-  // Hide tab output if mode changes
-  lastJobId = null;
+  // Wynik drugiego trybu zostaje (ukryty) — po powrocie widać go bez ponownego liczenia
   stopAllAudio();
-  $('tabOutput').classList.remove('show');
   applyLang();
+  if (isBass) renderTabView();
 }
 
 // Restore preferences
@@ -1121,7 +1288,6 @@ fileInput.addEventListener('change', e => {
 
 function setFile(f) {
   selectedFile = f;
-  lastJobId = null;
   $('fileName').textContent = f.name;
   $('fileSize').textContent = (f.size / 1048576).toFixed(2) + ' MB';
   uploadArea.style.display = 'none';
@@ -1135,9 +1301,8 @@ function setFile(f) {
 }
 
 $('fileRemove').addEventListener('click', () => {
-  stopAllAudio();
+  $('inputAudio').pause();
   selectedFile = null;
-  lastJobId = null;
   fileInput.value = '';
   uploadArea.style.display = '';
   fileChosen.classList.remove('show');
@@ -1324,32 +1489,27 @@ function settingsForm() {
 $('runBtn').addEventListener('click', async () => {
   showError('');
   stopAllAudio();
-  $('tabOutput').classList.remove('show');
+  // nowy wynik zastępuje tylko wynik bieżącego trybu
+  resultBox().classList.remove('show');
   $('progressArea').classList.add('show');
   $('runBtn').disabled = true;
   jobRunning = true;
+  jobMode = currentMode;
   updateEmptyState();
-  tabData = null;
-  midiBlob = null;
-  musicxmlBlob = null;
-  $('downloadBassBtn').style.display = 'none';
-  $('downloadMidiBtn').style.display = 'none';
-  $('downloadMusicXmlBtn').style.display = 'none';
-  $('downloadTargetBtn').style.display = 'none';
-  $('downloadAccompBtn').style.display = 'none';
-  $('outputPlayerBass').classList.remove('show');
-  $('outputPlayerTarget').classList.remove('show');
-  $('outputPlayerAccomp').classList.remove('show');
 
   const url = $('backendUrl').value.trim();
 
   if (currentMode === 'vocal') {
     await runVocalSplit(url);
   } else {
+    tabData = null;
+    midiBlob = null;
+    musicxmlBlob = null;
     await runBassExtract(url);
   }
 
   jobRunning = false;
+  jobMode = null;
   updateEmptyState();
   $('runBtn').disabled = false;
   checkRunnable();
@@ -1361,6 +1521,9 @@ async function runBassExtract(url) {
   fd.append('kind', 'extract');
   fd.append('demucs_model', $('demucsModel').value);
   lastJobId = null;
+  const fileName = selectedFile.name;
+  // oryginał do odtwarzacza: ten plik, nawet jeśli potem wybierzesz inny
+  const mixUrl = URL.createObjectURL(selectedFile);
   renderSteps('sep', [], null, t('step_uploading'));
   setProgress(1);
 
@@ -1369,8 +1532,11 @@ async function runBassExtract(url) {
     const data = await pollJob(url, job_id);
     await finishProgress(['sep', 'midi', 'tab']);
     lastJobId = data.job_id;
+    resultFile.bass = fileName;
+    playerNewSong(data, mixUrl);
     showTab(data);
   } catch (e) {
+    URL.revokeObjectURL(mixUrl);
     renderSteps(null, [], 'sep');
     showError(t('err_prefix') + e.message);
   }
@@ -1389,6 +1555,7 @@ async function runVocalSplit(url) {
     const { job_id } = await apiJson(await fetch(url + '/api/jobs', { method: 'POST', body: fd }));
     const data = await pollJob(url, job_id);
     await finishProgress(['sep']);
+    resultFile.vocal = fd.get('file').name;
     showSplit(data, url);
   } catch (e) {
     renderSteps(null, [], 'sep');
@@ -1436,42 +1603,41 @@ async function runRetranscribe() {
 ['noteThreshold', 'quantizeMode', 't1', 't2', 't3', 't4', 'transcriptionEngine', 'exportMidi', 'exportBass']
   .forEach(id => $(id).addEventListener('change', scheduleRetranscribe));
 
-function showSplit(data, backendUrl) {
-  // Meta pills: stem name + accompaniment
-  const meta = $('tabMeta');
-  meta.innerHTML = '';
-  const stemName = t('name_' + data.target_label) || data.target_label;
-  const accompName = t('name_' + data.accomp_label) || data.accomp_label;
-  [
-    { label: '✓ ' + stemName, hi: true },
-    { label: '+ ' + accompName },
-  ].forEach(p => {
+function setPills(box, pills) {
+  box.innerHTML = '';
+  pills.forEach(p => {
     const span = document.createElement('span');
     span.className = 'meta-pill' + (p.hi ? ' hi' : '');
     span.textContent = p.label;
-    meta.appendChild(span);
+    box.appendChild(span);
   });
+}
+
+function showSplit(data, backendUrl) {
+  const stemName = t('name_' + data.target_label) || data.target_label;
+  const accompName = t('name_' + data.accomp_label) || data.accomp_label;
+  setPills($('splitMeta'), [
+    { label: '♪ ' + resultFile.vocal },
+    { label: '✓ ' + stemName, hi: true },
+    { label: '+ ' + accompName },
+  ]);
 
   // Wire up download buttons
-  const baseName = (selectedFile?.name.replace(/\.[^.]+$/, '') || 'audio');
+  const baseName = resultFile.vocal.replace(/\.[^.]+$/, '') || 'audio';
   const tBtn = $('downloadTargetBtn');
   const aBtn = $('downloadAccompBtn');
   tBtn.textContent = t('label_target').replace('{x}', stemName);
   aBtn.textContent = t('label_accomp').replace('{x}', accompName);
   tBtn.onclick = () => downloadStem(backendUrl, data.target_id, `${baseName}_${data.target_label}.wav`);
   aBtn.onclick = () => downloadStem(backendUrl, data.accomp_id, `${baseName}_${data.accomp_label}.wav`);
-  tBtn.style.display = '';
-  aBtn.style.display = '';
 
   $('outputAudioTarget').src = backendUrl + '/download/' + data.target_id;
   $('outputTargetLabel').textContent = t('player_target').replace('{x}', stemName);
-  $('outputPlayerTarget').classList.add('show');
 
   $('outputAudioAccomp').src = backendUrl + '/download/' + data.accomp_id;
   $('outputAccompLabel').textContent = t('player_accomp').replace('{x}', accompName);
-  $('outputPlayerAccomp').classList.add('show');
 
-  $('tabOutput').classList.add('show');
+  $('splitOutput').classList.add('show');
   updateEmptyState();
 }
 
@@ -1488,10 +1654,8 @@ function showError(msg) {
 }
 
 function showTab(data) {
-  // Meta pills
-  const meta = $('tabMeta');
-  meta.innerHTML = '';
   const pills = [
+    { label: '♪ ' + resultFile.bass },
     { label: t('meta_bpm') + Math.round(data.bpm || 0), hi: true },
     { label: t('meta_notes') + (data.note_count || '?') },
     { label: t('meta_dur') + (data.duration || '?') + 's' },
@@ -1500,6 +1664,9 @@ function showTab(data) {
   ];
   if (data.time_sig) {
     pills.push({ label: t('meta_timesig') + data.time_sig + '/4' });
+  }
+  if (data.tab_data?.key && data.tab_data.notes.length >= 8) {
+    pills.push({ label: t('meta_key') + keyName(data.tab_data.key) });
   }
   if (Math.abs(data.tuning_cents || 0) >= 10) {
     const c = Math.round(data.tuning_cents);
@@ -1511,12 +1678,7 @@ function showTab(data) {
   if (data.separation_model && data.separation_model !== $('demucsModel').value) {
     pills.push({ label: t('meta_sep_fallback') });
   }
-  pills.forEach(p => {
-    const span = document.createElement('span');
-    span.className = 'meta-pill' + (p.hi ? ' hi' : '');
-    span.textContent = p.label;
-    meta.appendChild(span);
-  });
+  setPills($('tabMeta'), pills);
 
   // Render tab
   tabData = data.tab;
@@ -1524,6 +1686,7 @@ function showTab(data) {
   $('tabOutput').classList.add('show');
   updateEmptyState();
   renderTabView();
+  playerResync();
 
   tabData = data.tab;
   midiBlob = null;
@@ -1547,15 +1710,8 @@ function showTab(data) {
   }
 
   $('downloadBassBtn').style.display = data.bass_download_id ? '' : 'none';
-  $('outputPlayerBass').classList.toggle('show', !!data.bass_download_id);
-  if (data.bass_download_id) {
-    $('downloadBassBtn').dataset.id = data.bass_download_id;
-    const bassUrl = $('backendUrl').value.trim() + '/bass/' + data.bass_download_id;
-    // ten sam plik po ponownej transkrypcji — nie przerywaj odtwarzania
-    if (!$('outputAudioBass').src.endsWith('/bass/' + data.bass_download_id)) {
-      $('outputAudioBass').src = bassUrl;
-    }
-  }
+  if (data.bass_download_id) $('downloadBassBtn').dataset.id = data.bass_download_id;
+  $('downloadBackingBtn').style.display = data.audio ? '' : 'none';
 
   // Auto-fill metronome BPM from extraction
   if (data.bpm && data.bpm > 0) {
@@ -1566,7 +1722,7 @@ function showTab(data) {
 
 // Copy / download — w przeglądarce zwykłe pobieranie, w BassLift.app natywne „Zapisz jako”
 const bridge = () => (IN_APP && window.pywebview && window.pywebview.api) || null;
-const baseName = fallback => selectedFile?.name.replace(/\.[^.]+$/, '') || fallback;
+const baseName = fallback => resultFile.bass.replace(/\.[^.]+$/, '') || fallback;
 
 async function saveBlob(filename, blob) {
   if (bridge()) {
@@ -1620,6 +1776,15 @@ $('downloadBassBtn').addEventListener('click', () => {
   if (id) saveUrl(baseName('bass') + '_isolated.wav', '/bass/' + id);
 });
 
+// Menu „Zapisz”: zamyka się po wyborze, kliknięciu obok i Esc
+$('saveMenuBtn').addEventListener('click', e => { e.stopPropagation(); $('saveMenu').classList.toggle('show'); });
+document.addEventListener('click', () => $('saveMenu').classList.remove('show'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('saveMenu').classList.remove('show'); });
+
+$('downloadBackingBtn').addEventListener('click', () => {
+  if (playerAudioPaths) saveUrl(baseName('song') + '_no_bass.wav', playerAudioPaths.backing);
+});
+
 // Upuszczenie pliku w dowolnym miejscu okna (i nigdy nawigacja do upuszczonego pliku)
 const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
 let dragDepth = 0;
@@ -1639,25 +1804,50 @@ window.addEventListener('drop', e => {
 });
 
 // ─── Pusty stan obszaru wyniku ───
+function resultBox() { return $(currentMode === 'bass' ? 'tabOutput' : 'splitOutput'); }
+
 function updateEmptyState() {
-  const hasResult = $('tabOutput').classList.contains('show');
+  const hasResult = resultBox().classList.contains('show');
   $('emptyState').style.display = hasResult ? 'none' : '';
   if (hasResult) return;
-  const [title, sub] = jobRunning ? [t('empty_working'), t('empty_working_sub')]
+  const [title, sub] = jobRunning && jobMode === currentMode ? [t('empty_working'), t('empty_working_sub')]
     : selectedFile ? [t('empty_ready').replace('{x}', selectedFile.name), t('empty_ready_sub').replace('{k}', RUN_KEYS)]
     : [t('empty_title'), t('empty_sub').replace('{k}', OPEN_KEYS)];
   $('emptyTitle').textContent = title;
   $('emptySub').textContent = sub;
 }
 
-// ─── Tabulatura jak w partyturze (SVG) ───
-// Dane z serwera (tab_data): takty, nuty {bar, pos, string, fret, kind, dots, triplet}, pauzy.
+// ─── Zapis: tabulatura i pięciolinia (SVG) ───
+// Dane z serwera (tab_data): takty, nuty {bar, pos, string, fret, kind, dots, triplet, tail, pieces,
+// staff}, pauzy, tonacja. Widoki: TAB, nuty (klucz basowy, zapis oktawę wyżej, niż brzmi) albo oba.
 // Takty łamią się do szerokości panelu i przeliczają przy zmianie rozmiaru okna.
-let tabDataView = null;
+let scoreView = 'tab';     // 'tab' | 'staff' | 'both'
 const BEAMS = { eighth: 1, '16th': 2, '32nd': 3 };
-// Pauzy rysowane kształtami — symbole muzyczne Unicode nie mają glifów w fontach systemowych
-function restShape(kind, x, y, rem, f) {
-  const u = rem * 0.1;
+const SHARP_STEPS = [24, 21, 25, 22, 19, 23, 20];  // krzyżyki przy kluczu basowym: F C G D A E H
+const FLAT_STEPS = [20, 23, 19, 22, 18, 21, 17];   // bemole: H E A D G C F
+// Klucz F w jednostkach odstępu linii, (0, 0) = linia F; okręgi zgodnie z ruchem wskazówek, jak korpus
+const F_CLEF = 'M0.02,0C0,-0.75 0.55,-1.08 1.05,-1.06C1.65,-1.04 2.02,-0.6 2,0.05C1.97,1.25 1.05,2.25 -0.02,2.95' +
+  'L-0.08,2.82C0.85,2.1 1.42,1.15 1.45,0.08C1.47,-0.55 1.25,-0.88 0.95,-0.9C0.62,-0.92 0.42,-0.7 0.38,-0.45Z' +
+  'M0.02,0a0.31,0.31 0 1,1 0.62,0a0.31,0.31 0 1,1 -0.62,0Z' +
+  'M2.3,-0.5a0.16,0.16 0 1,1 0.32,0a0.16,0.16 0 1,1 -0.32,0Z' +
+  'M2.3,0.5a0.16,0.16 0 1,1 0.32,0a0.16,0.16 0 1,1 -0.32,0Z';
+const KEY_NAMES = {
+  pl: { major: ['Ces', 'Ges', 'Des', 'As', 'Es', 'B', 'F', 'C', 'G', 'D', 'A', 'E', 'H', 'Fis', 'Cis'],
+        minor: ['as', 'es', 'b', 'f', 'c', 'g', 'd', 'a', 'e', 'h', 'fis', 'cis', 'gis', 'dis', 'ais'],
+        fmt: (n, minor) => n + (minor ? '-moll' : '-dur') },
+  en: { major: ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'],
+        minor: ['A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯', 'G♯', 'D♯', 'A♯'],
+        fmt: (n, minor) => n + (minor ? ' minor' : ' major') },
+};
+
+function keyName(k) {
+  const names = KEY_NAMES[currentLang] || KEY_NAMES.en, minor = k.mode === 'minor';
+  return names.fmt(names[minor ? 'minor' : 'major'][k.fifths + 7], minor);
+}
+
+// Pauzy rysowane kształtami — symbole muzyczne Unicode nie mają glifów w fontach systemowych.
+// u = jednostka rysunku (pod tabulaturą 0,1 rem, na pięciolinii ~1/5 odstępu linii)
+function restShape(kind, x, y, u, f) {
   if (kind === 'whole' || kind === 'half') {  // prostokąt pod (cała) / nad (pół) krótką linią
     const yl = kind === 'whole' ? y - 3 * u : y + 3 * u, yr = kind === 'whole' ? yl : yl - 3 * u;
     return `<line class="t-rest-s" x1="${f(x - 6 * u)}" y1="${f(yl)}" x2="${f(x + 6 * u)}" y2="${f(yl)}"/>` +
@@ -1680,6 +1870,7 @@ function restShape(kind, x, y, rem, f) {
 function renderTabView() {
   if (!$('tabOutput').classList.contains('show') || currentMode !== 'bass') return;
   const box = $('tabView');
+  scoreLayout = null;
   if (!tabDataView || !tabDataView.bars) {  // starszy serwer albo brak nut: tekst
     box.innerHTML = '';
     const pre = document.createElement('pre');
@@ -1689,81 +1880,290 @@ function renderTabView() {
   }
   const cs = getComputedStyle(box);
   const width = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  box.innerHTML = tabSvg(tabDataView, Math.max(width, 240));
+  const view = tabDataView.notes.every(n => n.staff) ? scoreView : 'tab';  // starszy serwer: tylko TAB
+  const { svg, layout } = scoreSvg(tabDataView, Math.max(width, 240), view);
+  box.innerHTML = svg;
+  scoreLayout = layout;
+  decorateScore();
 }
 
-function tabSvg(d, width) {
+function scoreSvg(d, width, view) {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const f = v => Math.round(v * 10) / 10;
-  const nStr = d.strings.length, S = rem * 1.05, staffH = S * (nStr - 1);
-  const nameX = rem * 0.55, staffX = rem * 1.3, clefX = rem * 2.4;
-  const leadFirst = rem * 5.4, lead = rem * 3.6;         // TAB (+ metrum w pierwszym systemie)
-  const slots = d.beats_per_bar * d.subdivision;
-  const slotW = rem * 1.1, barPad = rem * 0.8, barW = barPad + slots * slotW;
-  const topPad = rem * 1.8, rhythmTop = rem * 0.75, stemLen = rem * 2.0;
-  const sysH = topPad + staffH + rhythmTop + stemLen + rem * 1.1 + rem * 1.6;
-  const fretSize = rem * 0.95;
+  const withStaff = view !== 'tab', withTab = view !== 'staff', tabRhythm = view === 'tab';
+  const bpb = d.beats_per_bar, sub = d.subdivision, slots = bpb * sub;
+  // pięciolinia potrzebuje trochę miejsca na znaki chromatyczne i pauzy między szesnastkami
+  const slotW = rem * (withStaff ? 1.2 : 1.1), barPad = rem * (withStaff ? 1.3 : 0.8), barW = barPad + slots * slotW;
+  const staffX = rem * 1.3, clefX = rem * 2.4;
+  const S = rem * 1.05, tabH = S * (d.strings.length - 1);              // tabulatura: odstęp strun
+  const L = rem * 0.78, fifths = withStaff ? (d.key?.fifths || 0) : 0;   // pięciolinia: odstęp linii
+  const keyX = staffX + rem * 2.7, keyW = Math.abs(fifths) * L;
+  const tsX = withStaff ? keyX + keyW + rem * 0.85 : clefX + rem * 1.75;
+  const leadFor = first => first ? tsX + rem * 1.3
+    : Math.max(withTab ? rem * 3.6 : 0, withStaff ? keyX + keyW + rem * 0.8 : 0);
 
   // takty -> systemy (wiersze); pełne systemy rozciągnięte do szerokości, ostatni nie
   const systems = [];
   for (let b = 0; b < d.bars;) {
-    const lx = b === 0 ? leadFirst : lead;
+    const lx = leadFor(b === 0);
     const count = Math.min(Math.max(1, Math.floor((width - lx) / barW)), d.bars - b);
     const full = b + count < d.bars;
     systems.push({ first: b, count, lx, w: full ? (width - lx) / count : Math.min(barW, (width - lx) / count) });
     b += count;
   }
-  const byBar = new Map();
-  const add = (bar, item) => (byBar.get(bar) || byBar.set(bar, []).get(bar)).push(item);
-  d.notes.forEach(n => add(n.bar, { ...n, note: true }));
-  d.rests.forEach(r => add(r.bar, { ...r, note: false }));
+
+  // elementy taktów: TAB (nuta + ciąg dalszy za kreską taktową) i pięciolinia (części z łukami)
+  const tabBy = new Map(), staffBy = new Map();
+  const push = (m, bar, it) => (m.get(bar) || m.set(bar, []).get(bar)).push(it);
+  d.notes.forEach((n, i) => {
+    push(tabBy, n.bar, { ...n, note: true, i });
+    (n.tail || []).forEach(t => push(tabBy, t.bar, { ...t, pos: 0, note: true, cont: true, fret: n.fret, string: n.string, i }));
+    if (withStaff) n.pieces.forEach((p, k) => push(staffBy, p.bar, { ...p, note: true, i, k, last: k === n.pieces.length - 1,
+                                                                    step: n.staff.step, acc: k ? null : n.staff.acc }));
+  });
+  d.rests.forEach(r => { push(tabBy, r.bar, { ...r, note: false }); push(staffBy, r.bar, { ...r, note: false }); });
+  for (const m of [tabBy, staffBy]) m.forEach(items => items.sort((a, b) => a.pos - b.pos));
 
   const out = [];
-  systems.forEach((sys, si) => {
-    const y0 = si * sysH + topPad, yEnd = y0 + staffH;
-    const xEnd = sys.lx + sys.count * sys.w;
-    for (let s = 0; s < nStr; s++) {
+  const yStep = step => (26 - step) * L / 2;   // 26 = A3, górna linia; 22 = D3, środkowa
+  const ell = (cx, cy, rx, ry, deg) => {
+    const a = deg * Math.PI / 180, dx = rx * Math.cos(a), dy = rx * Math.sin(a);
+    return `M${f(cx - dx)},${f(cy - dy)}a${f(rx)},${f(ry)} ${deg} 1,0 ${f(2 * dx)},${f(2 * dy)}` +
+           `a${f(rx)},${f(ry)} ${deg} 1,0 ${f(-2 * dx)},${f(-2 * dy)}Z`;
+  };
+  const headPath = (kind, x, y) => kind === 'whole' ? ell(x, y, L * 0.78, L * 0.48, 0) + ell(x, y, L * 0.36, L * 0.25, 60)
+    : kind === 'half' ? ell(x, y, L * 0.62, L * 0.45, -20) + ell(x, y, L * 0.52, L * 0.2, -30)
+    : ell(x, y, L * 0.62, L * 0.45, -20);
+  const stemW = f(L * 0.12);
+  const flagPath = (x, y, up, n) => {
+    const dd = up ? 1 : -1;
+    let p = '';
+    for (let i = 0; i < n; i++) {
+      const y1 = y + dd * i * L * 0.8;
+      p += `M${f(x)},${f(y1)}C${f(x + 0.1 * L)},${f(y1 + dd * L)} ${f(x + 1.5 * L)},${f(y1 + dd * 1.3 * L)} ${f(x + 0.95 * L)},${f(y1 + dd * 2.9 * L)}` +
+           `C${f(x + 1.2 * L)},${f(y1 + dd * 1.7 * L)} ${f(x + 0.3 * L)},${f(y1 + dd * 1.4 * L)} ${f(x)},${f(y1 + dd * 1.1 * L)}Z`;
+    }
+    return `<path class="s-flag" d="${p}"/>`;
+  };
+  const tiePath = (x1, x2, y, below) => {
+    x2 = Math.max(x2, x1 + L * 0.8);
+    const s = below ? 1 : -1, yy = y + s * L * 0.6, h = Math.min(L * 1.4, (x2 - x1) * 0.25 + L * 0.5), xm = (x1 + x2) / 2;
+    return `<path class="s-tie" d="M${f(x1)},${f(yy)}Q${f(xm)},${f(yy + s * h)} ${f(x2)},${f(yy)}` +
+           `Q${f(xm)},${f(yy + s * (h - L * 0.25))} ${f(x1)},${f(yy)}Z"/>`;
+  };
+  // znaki chromatyczne: 1 krzyżyk, -1 bemol, 0 kasownik; (xc, y) = środek znaku na wysokości nuty
+  const slant = (xa, xb, yc, rise, th) =>
+    `M${f(xa)},${f(yc + rise / 2 + th / 2)}L${f(xb)},${f(yc - rise / 2 + th / 2)}V${f(yc - rise / 2 - th / 2)}L${f(xa)},${f(yc + rise / 2 - th / 2)}Z`;
+  const accGlyph = (acc, xc, y) => {
+    if (acc === 1) {
+      const v = L * 0.22, sl = L * 0.12;
+      return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(xc - v)},${f(y - L * 1.3 + sl)}V${f(y + L * 1.4 + sl)}M${f(xc + v)},${f(y - L * 1.4 - sl)}V${f(y + L * 1.3 - sl)}"/>` +
+             `<path class="s-acc" d="${slant(xc - L * 0.5, xc + L * 0.5, y - L * 0.4, L * 0.28, L * 0.26)}${slant(xc - L * 0.5, xc + L * 0.5, y + L * 0.4, L * 0.28, L * 0.26)}"/>`;
+    }
+    if (acc === -1) {
+      const x = xc - L * 0.3;
+      return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(x)},${f(y - L * 1.9)}V${f(y + L * 0.55)}"/>` +
+             `<path class="s-acc" fill-rule="evenodd" d="M${f(x)},${f(y + L * 0.55)}C${f(x + L * 0.6)},${f(y + L * 0.2)} ${f(x + L * 1.05)},${f(y - L * 0.1)} ${f(x + L * 0.85)},${f(y - L * 0.5)}` +
+             `C${f(x + L * 0.65)},${f(y - L * 0.85)} ${f(x + L * 0.15)},${f(y - L * 0.55)} ${f(x)},${f(y - L * 0.25)}Z` +
+             `M${f(x + L * 0.06)},${f(y + L * 0.32)}C${f(x + L * 0.45)},${f(y + L * 0.08)} ${f(x + L * 0.72)},${f(y - L * 0.18)} ${f(x + L * 0.6)},${f(y - L * 0.38)}` +
+             `C${f(x + L * 0.48)},${f(y - L * 0.58)} ${f(x + L * 0.2)},${f(y - L * 0.36)} ${f(x + L * 0.06)},${f(y - L * 0.12)}Z"/>`;
+    }
+    const v = L * 0.24;
+    return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(xc - v)},${f(y - L * 1.35)}V${f(y + L * 0.55)}M${f(xc + v)},${f(y - L * 0.55)}V${f(y + L * 1.35)}"/>` +
+           `<path class="s-acc" d="${slant(xc - v, xc + v, y - L * 0.38, L * 0.2, L * 0.24)}${slant(xc - v, xc + v, y + L * 0.38, L * 0.2, L * 0.24)}"/>`;
+  };
+  const timeSig = (x, ya, yb, size) => out.push(
+    `<text class="t-ts" x="${f(x)}" y="${f(ya)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${bpb}</text>`,
+    `<text class="t-ts" x="${f(x)}" y="${f(yb)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">4</text>`);
+  const barLine = (g, y0, y1) => {
+    const xe = g.bx + g.w;
+    if (g.bar === d.bars - 1) {  // podwójna kreska na końcu utworu
+      out.push(`<line class="t-bar" x1="${f(xe - 5)}" y1="${f(y0)}" x2="${f(xe - 5)}" y2="${f(y1)}"/>`,
+               `<line class="t-bar-end" x1="${f(xe - 1.5)}" y1="${f(y0)}" x2="${f(xe - 1.5)}" y2="${f(y1)}"/>`);
+    } else {
+      out.push(`<line class="t-bar" x1="${f(xe)}" y1="${f(y0)}" x2="${f(xe)}" y2="${f(y1)}"/>`);
+    }
+  };
+
+  // Geometria pięciolinii w takcie (y względem górnej linii): ogonki, belki, zasięg w pionie
+  function staffGeom(items) {
+    const groups = [];
+    let g = null;
+    for (const it of items) {
+      const beams = it.note ? (BEAMS[it.kind] || 0) : 0, beat = Math.floor(it.pos + 1e-6);
+      if (beams && g && g.beat === beat) { g.items.push(it); continue; }
+      g = beams ? { beat, items: [it] } : null;
+      if (g) groups.push(g);
+    }
+    const notes = items.filter(it => it.note);
+    for (const it of notes) {
+      it.y = yStep(it.step);
+      it.up = it.step < 22;  // od środkowej linii w górę ogonek w dół
+      const len = L * (it.kind === '32nd' ? 4.25 : 3.5);
+      it.end = it.kind === 'whole' ? it.y : it.up ? Math.min(it.y - len, 2 * L) : Math.max(it.y + len, 2 * L);
+    }
+    for (const gr of groups) {
+      if (gr.items.length < 2) continue;
+      const steps = gr.items.map(it => it.step), up = (Math.max(...steps) + Math.min(...steps)) / 2 < 22;
+      const len = L * (gr.items.some(it => it.kind === '32nd') ? 4.25 : 3.5);
+      const beamY = up ? Math.min(2 * L, ...gr.items.map(it => it.y - len))
+                       : Math.max(2 * L, ...gr.items.map(it => it.y + len));
+      gr.items.forEach(it => { it.up = up; it.end = beamY; });
+    }
+    let top = 0, bot = 4 * L;
+    for (const it of notes) {
+      top = Math.min(top, it.y - L * 1.5, it.end - L * 0.3, it.acc != null ? it.y - L * 2 : 0);
+      bot = Math.max(bot, it.y + L * 1.5, it.end + L * 0.3);
+    }
+    for (const gr of groups) {
+      if (!gr.items.some(it => it.triplet)) continue;
+      const e = gr.items[0].end;
+      if (gr.items[0].up) top = Math.min(top, e - L * 1.7); else bot = Math.max(bot, e + L * 1.7);
+    }
+    return { groups, top, bot };
+  }
+
+  const ties = new Map();  // nuta -> koniec poprzedniej części (łuk może przejść do kolejnego systemu)
+  function drawStaff(y0, sys, si, geos, sg, xEnd) {
+    for (let i = 0; i < 5; i++) {
+      out.push(`<line class="s-line" x1="${f(staffX)}" y1="${f(y0 + i * L)}" x2="${f(xEnd)}" y2="${f(y0 + i * L)}"/>`);
+    }
+    out.push(`<path class="s-clef" transform="translate(${f(staffX + rem * 0.4)} ${f(y0 + L)}) scale(${Math.round(L * 100) / 100})" d="${F_CLEF}"/>`);
+    const keySteps = fifths > 0 ? SHARP_STEPS : FLAT_STEPS;
+    for (let i = 0; i < Math.abs(fifths); i++) out.push(accGlyph(Math.sign(fifths), keyX + L * (0.5 + i), y0 + yStep(keySteps[i])));
+    if (si === 0) timeSig(tsX, y0 + L, y0 + 3 * L, L * 2.3);
+    out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(y0 + 4 * L)}"/>`);
+    const dots = (x, y, n) => { for (let i = 0; i < n; i++) out.push(`<circle class="s-dot" cx="${f(x + i * L * 0.45)}" cy="${f(y)}" r="${f(L * 0.16)}"/>`); };
+    const ledger = (x, y) => out.push(`<line class="s-ledger" x1="${f(x - L * 0.95)}" y1="${f(y)}" x2="${f(x + L * 0.95)}" y2="${f(y)}"/>`);
+
+    geos.forEach((g, k) => {
+      barLine(g, y0, y0 + 4 * L);
+      const items = staffBy.get(g.bar) || [], { groups } = sg[k];
+      const xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
+      const stemX = it => xOf(it.pos) + (it.up ? 1 : -1) * L * 0.56;
+      const beamed = new Set(groups.filter(gr => gr.items.length > 1).flatMap(gr => gr.items));
+      for (const it of items) {
+        const x = xOf(it.pos);
+        if (!it.note) {
+          const u = L * 0.21;
+          const yy = it.kind === 'whole' ? yStep(24) + 3 * u : it.kind === 'half' ? yStep(22) - 3 * u : yStep(22);
+          out.push(`<g class="s-rests">${restShape(it.kind, x, y0 + yy, u, f)}</g>`);
+          dots(x + L * 0.9, y0 + yStep(23), it.dots);
+          continue;
+        }
+        const y = y0 + it.y;
+        for (let ls = 16; ls >= it.step; ls -= 2) ledger(x, y0 + yStep(ls));   // linie dodane pod
+        for (let ls = 28; ls <= it.step; ls += 2) ledger(x, y0 + yStep(ls));   // i nad pięciolinią
+        out.push(`<path class="s-head" data-n="${it.i}" fill-rule="evenodd" d="${headPath(it.kind, x, y)}"/>`);
+        if (it.acc != null) out.push(accGlyph(it.acc, x - L * 1.45, y));
+        dots(x + L * 1.05, it.step % 2 === 0 ? y - L / 2 : y, it.dots);  // kropka na linii idzie do pola wyżej
+        if (it.kind !== 'whole') {
+          const sx = stemX(it), ye = y0 + it.end;
+          out.push(`<line class="s-stem" style="stroke-width:${stemW}" x1="${f(sx)}" y1="${f(y + (it.up ? -0.2 : 0.2) * L)}" x2="${f(sx)}" y2="${f(ye)}"/>`);
+          const nb = BEAMS[it.kind] || 0;
+          if (nb && !beamed.has(it)) out.push(flagPath(sx, ye, it.up, nb));
+        }
+        // łuk od poprzedniej części tej samej nuty (także przez koniec systemu)
+        const below = it.kind === 'whole' ? it.step < 22 : it.up;
+        const prev = it.k > 0 && ties.get(it.i);
+        if (prev) {
+          if (prev.si === si) out.push(tiePath(prev.x, x - L * 0.75, prev.y, prev.below));
+          else out.push(tiePath(prev.x, prev.xEnd + rem * 0.3, prev.y, prev.below), tiePath(sys.lx - rem * 0.7, x - L * 0.75, y, prev.below));
+          ties.delete(it.i);
+        }
+        if (!it.last) ties.set(it.i, { x: x + L * 0.75, y, below, si, xEnd });
+      }
+      for (const gr of groups) {
+        const its = gr.items, xs = its.map(stemX), up = its[0].up, by = y0 + its[0].end;
+        const bt = L * 0.5, inward = up ? 1 : -1;
+        const beam = (x1, x2, lvl) => {
+          const yb = by + inward * lvl * L * 0.78;
+          out.push(`<rect class="s-beam" x="${f(x1 - stemW / 2)}" y="${f(up ? yb : yb - bt)}" width="${f(Math.max(x2 - x1, 1) + stemW)}" height="${f(bt)}"/>`);
+        };
+        if (its.length > 1) {
+          beam(xs[0], xs[xs.length - 1], 0);
+          for (let lvl = 2; lvl <= 3; lvl++) {
+            its.forEach((it, i) => {
+              if ((BEAMS[it.kind] || 0) < lvl) return;
+              const next = its[i + 1], prev = its[i - 1];
+              if (next && (BEAMS[next.kind] || 0) >= lvl) beam(xs[i], xs[i + 1], lvl - 1);
+              else if (!(prev && (BEAMS[prev.kind] || 0) >= lvl)) {  // krótka belka
+                beam(next ? xs[i] : xs[i] - L * 1.1, next ? xs[i] + L * 1.1 : xs[i], lvl - 1);
+              }
+            });
+          }
+        }
+        if (its.some(it => it.triplet)) {
+          const mid = (xs[0] + xs[xs.length - 1]) / 2;
+          out.push(`<text class="t-trip" x="${f(mid)}" y="${f(by - inward * L * 1.1)}" font-size="${f(L * 1.15)}" text-anchor="middle" dominant-baseline="central">3</text>`);
+        }
+      }
+    });
+  }
+
+  function drawTab(y0, si, geos, xEnd) {
+    const yEnd = y0 + tabH, fretSize = rem * 0.95;
+    for (let s = 0; s < d.strings.length; s++) {
       const y = f(y0 + s * S);
-      out.push(`<line class="t-line" x1="${staffX}" y1="${y}" x2="${f(xEnd)}" y2="${y}"/>`,
-               `<text class="t-name" x="${nameX}" y="${y}" font-size="${f(rem * 0.72)}" text-anchor="middle" dominant-baseline="central">${esc(d.strings[s])}</text>`);
+      out.push(`<line class="t-line" x1="${f(staffX)}" y1="${y}" x2="${f(xEnd)}" y2="${y}"/>`,
+               `<text class="t-name" x="${f(rem * 0.55)}" y="${y}" font-size="${f(rem * 0.72)}" text-anchor="middle" dominant-baseline="central">${esc(d.strings[s])}</text>`);
     }
     ['T', 'A', 'B'].forEach((ch, i) => out.push(
-      `<text class="t-clef" x="${clefX}" y="${f(y0 + staffH * (i + 0.5) / 3)}" font-size="${f(staffH / 3)}" text-anchor="middle" dominant-baseline="central">${ch}</text>`));
-    if (si === 0) {  // metrum
-      const tx = f(clefX + rem * 1.75);
-      out.push(`<text class="t-ts" x="${tx}" y="${f(y0 + staffH * 0.25)}" font-size="${f(staffH * 0.52)}" text-anchor="middle" dominant-baseline="central">${d.beats_per_bar}</text>`,
-               `<text class="t-ts" x="${tx}" y="${f(y0 + staffH * 0.75)}" font-size="${f(staffH * 0.52)}" text-anchor="middle" dominant-baseline="central">4</text>`);
-    }
-    out.push(`<line class="t-bar" x1="${staffX}" y1="${f(y0)}" x2="${staffX}" y2="${f(yEnd)}"/>`,
-             `<text class="t-num" x="${f(sys.lx)}" y="${f(y0 - rem * 0.8)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
-
-    for (let k = 0; k < sys.count; k++) {
-      const bar = sys.first + k, bx = sys.lx + k * sys.w, xe = bx + sys.w;
-      if (bar === d.bars - 1) {  // podwójna kreska na końcu utworu
-        out.push(`<line class="t-bar" x1="${f(xe - 5)}" y1="${f(y0)}" x2="${f(xe - 5)}" y2="${f(yEnd)}"/>`,
-                 `<line class="t-bar-end" x1="${f(xe - 1.5)}" y1="${f(y0)}" x2="${f(xe - 1.5)}" y2="${f(yEnd)}"/>`);
-      } else {
-        out.push(`<line class="t-bar" x1="${f(xe)}" y1="${f(y0)}" x2="${f(xe)}" y2="${f(yEnd)}"/>`);
-      }
-      const scale = sys.w / barW, pad = barPad * scale, sw = slotW * scale;
-      const xOf = pos => bx + pad + (pos * d.subdivision + 0.5) * sw;
-      const items = (byBar.get(bar) || []).sort((a, b) => a.pos - b.pos);
+      `<text class="t-clef" x="${f(clefX)}" y="${f(y0 + tabH * (i + 0.5) / 3)}" font-size="${f(tabH / 3)}" text-anchor="middle" dominant-baseline="central">${ch}</text>`));
+    if (si === 0) timeSig(tsX, y0 + tabH * 0.25, y0 + tabH * 0.75, tabH * 0.52);
+    out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(yEnd)}"/>`);
+    geos.forEach(g => {
+      barLine(g, y0, yEnd);
+      const items = tabBy.get(g.bar) || [], xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
       for (const n of items) {
         if (!n.note) continue;
-        const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = String(n.fret);
-        const kw = fretSize * 0.62 * txt.length + rem * 0.3;  // „wycięcie” linii pod cyfrą
+        // nuta trzymana z poprzedniego taktu: próg w nawiasie
+        const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = n.cont ? `(${n.fret})` : String(n.fret);
+        const size = n.cont ? fretSize * 0.8 : fretSize, kw = size * 0.62 * txt.length + rem * 0.3;
         out.push(`<rect class="t-knock" x="${f(x - kw / 2)}" y="${f(y - S * 0.42)}" width="${f(kw)}" height="${f(S * 0.84)}"/>`,
-                 `<text class="t-fret" x="${x}" y="${y}" font-size="${f(fretSize)}" text-anchor="middle" dominant-baseline="central">${txt}</text>`);
+                 `<text class="${n.cont ? 't-cont' : 't-fret'}" data-n="${n.i}" x="${x}" y="${y}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${txt}</text>`);
       }
-      out.push(...rhythmMarks(items, xOf, yEnd + rhythmTop, stemLen, rem, f));
+      if (tabRhythm) out.push(...rhythmMarks(items, xOf, yEnd + rem * 0.75, rem * 2.0, rem, f));
+    });
+  }
+
+  const layout = { bars: [], systems: [], beatsPerBar: bpb, sub, rem };
+  let y = 0;
+  systems.forEach((sys, si) => {
+    const sysTop = y, xEnd = sys.lx + sys.count * sys.w, scale = sys.w / barW;
+    const geos = Array.from({ length: sys.count }, (_, k) => (
+      { bar: sys.first + k, bx: sys.lx + k * sys.w, w: sys.w, pad: barPad * scale, sw: slotW * scale }));
+    out.push(`<text class="t-num" x="${f(sys.lx)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
+    let yc = sysTop + rem * 1.6, linesTop = null, linesBot = 0;
+    if (withStaff) {
+      const sg = geos.map(g => staffGeom(staffBy.get(g.bar) || []));
+      const asc = Math.max(L * 0.6, -Math.min(...sg.map(s => s.top)));
+      const desc = Math.max(L * 0.6, Math.max(...sg.map(s => s.bot)) - 4 * L);
+      const y0 = yc + asc;
+      drawStaff(y0, sys, si, geos, sg, xEnd);
+      linesTop = y0;
+      linesBot = y0 + 4 * L;
+      yc = linesBot + desc;
     }
+    if (withTab) {
+      const y0 = yc + (withStaff ? rem * 1.0 : rem * 0.2);
+      drawTab(y0, si, geos, xEnd);
+      if (withStaff) out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(linesTop)}" x2="${f(staffX)}" y2="${f(y0 + tabH)}"/>`);
+      if (linesTop === null) linesTop = y0;
+      linesBot = y0 + tabH;
+      yc = linesBot + (tabRhythm ? rem * 3.85 : rem * 0.6);
+    }
+    const sysBot = yc + rem * 0.4;
+    layout.systems.push({ top: sysTop, bottom: sysBot });
+    geos.forEach(g => layout.bars.push({ ...g, sys: si, y0: linesTop - rem * 0.5, y1: linesBot + rem * 0.5, top: sysTop, bottom: sysBot }));
+    y = sysBot + rem * 0.8;
   });
-  const h = f(systems.length * sysH);
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${f(width)}" height="${h}" viewBox="0 0 ${f(width)} ${h}" role="img">${out.join('')}</svg>`;
+  const h = f(y - rem * 0.8 + rem * 0.4);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${f(width)}" height="${h}" viewBox="0 0 ${f(width)} ${h}" role="img">${out.join('')}</svg>`, layout };
 }
 
-// Rytm pod pięciolinią: ogonki, belki w obrębie ćwierćnuty, chorągiewki, kropki, triole, pauzy
+// Rytm pod tabulaturą: ogonki, belki w obrębie ćwierćnuty, chorągiewki, kropki, triole, pauzy
 function rhythmMarks(items, xOf, yTop, stemLen, rem, f) {
   const out = [], yBot = yTop + stemLen, beamH = rem * 0.26, beamGap = rem * 0.42;
   const groups = [];
@@ -1781,7 +2181,7 @@ function rhythmMarks(items, xOf, yTop, stemLen, rem, f) {
   for (const it of items) {
     const x = xOf(it.pos);
     if (!it.note) {
-      out.push(restShape(it.kind, x, yTop + stemLen * 0.45, rem, f));
+      out.push(restShape(it.kind, x, yTop + stemLen * 0.45, rem * 0.1, f));
       dots(x + rem * 0.25, yTop + stemLen * 0.35, it.dots);
       continue;
     }
@@ -1829,6 +2229,427 @@ new ResizeObserver(() => {
   clearTimeout(tabResizeTimer);
   tabResizeTimer = setTimeout(renderTabView, 80);
 }).observe($('tabView'));
+
+function setScoreView(view) {
+  scoreView = ['tab', 'staff', 'both'].includes(view) ? view : 'tab';
+  document.querySelectorAll('#viewSwitch button').forEach(b => b.classList.toggle('active', b.dataset.view === scoreView));
+  try { localStorage.setItem('basslift_view', scoreView); } catch {}
+  renderTabView();
+}
+document.querySelectorAll('#viewSwitch button').forEach(b => b.addEventListener('click', () => setScoreView(b.dataset.view)));
+try { setScoreView(localStorage.getItem('basslift_view') || 'tab'); } catch {}
+
+// ─── Odtwarzacz: oryginał / podkład bez basu / bas, kursor na zapisie, pętla, zwolnienie ───
+// Jeden element <audio>; syntezator nut i klik metronomu planowane w Web Audio według czasu nagrania.
+const player = $('playerAudio');
+let playerTracks = {};          // mix | backing | bass -> URL
+let playerAudioPaths = null;    // ścieżki na serwerze (do zapisu podkładu)
+let playerTrack = 'mix';
+let playerWant = 0;             // pozycja do ustawienia, gdy nagranie się wczyta
+let synthOn = false, clickOn = false;
+let playingNote = -1, cursorSys = -1, noteEls = new Map();
+const PLAY_ICON = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z"/></svg>';
+player.preservesPitch = true;   // zwolnienie bez zmiany wysokości
+player.webkitPreservesPitch = true;
+
+const fmtTime = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+
+function beatToTime(b) {
+  const bt = tabDataView?.beat_times || [];
+  if (bt.length < 2) return 0;
+  const i = Math.min(Math.max(Math.floor(b), 0), bt.length - 2);
+  return bt[i] + (b - i) * (bt[i + 1] - bt[i]);
+}
+function timeToBeat(t) {
+  const bt = tabDataView?.beat_times || [];
+  if (bt.length < 2) return 0;
+  let lo = 0, hi = bt.length - 2;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bt[mid] <= t) lo = mid; else hi = mid - 1; }
+  return lo + (t - bt[lo]) / (bt[lo + 1] - bt[lo]);
+}
+const loopTimes = () => [beatToTime(loop.a * tabDataView.beats_per_bar), beatToTime((loop.b + 1) * tabDataView.beats_per_bar)];
+
+// Nowa piosenka: ścieżki z serwera + oryginalny plik z dysku (nie przesyłany drugi raz)
+function playerNewSong(data, mixUrl) {
+  player.pause();
+  if (playerTracks.mix) URL.revokeObjectURL(playerTracks.mix);
+  const base = $('backendUrl').value.trim();
+  playerAudioPaths = data.audio || null;
+  playerTracks = { mix: mixUrl };
+  if (data.audio) { playerTracks.backing = base + data.audio.backing; playerTracks.bass = base + data.audio.bass; }
+  document.querySelectorAll('#trackSwitch button').forEach(b => { b.disabled = !playerTracks[b.dataset.track]; });
+  loop = null;
+  player.removeAttribute('data-src');
+  loadTrack(playerTracks[playerTrack] ? playerTrack : 'mix', 0);
+}
+
+function loadTrack(name, at) {
+  const url = playerTracks[name];
+  if (!url) return;
+  playerTrack = name;
+  document.querySelectorAll('#trackSwitch button').forEach(b => b.classList.toggle('active', b.dataset.track === name));
+  try { localStorage.setItem('basslift_track', name); } catch {}
+  if (player.dataset.src === url) return;
+  const wasPlaying = !player.paused;
+  playerWant = at ?? player.currentTime ?? 0;
+  player.dataset.src = url;
+  player.src = url;
+  player.addEventListener('loadedmetadata', () => {
+    player.playbackRate = player.defaultPlaybackRate = playerSpeed();
+    try { player.currentTime = Math.min(playerWant, player.duration || playerWant); } catch {}
+    if (wasPlaying) player.play().catch(() => {});
+    updatePlayerUi();
+  }, { once: true });
+}
+
+const playerSpeed = () => parseFloat($('speedSelect').value) || 1;
+
+function playerToggle() {
+  if (!player.src) return;
+  if (player.paused) {
+    audioCtx();  // Web Audio wymaga gestu użytkownika — to jest ten gest
+    if (loop?.on) { const [a, b] = loopTimes(); if (player.currentTime < a || player.currentTime >= b - 0.05) player.currentTime = a; }
+    player.play().catch(e => showError(t('err_prefix') + e.message));
+  } else {
+    player.pause();
+  }
+}
+
+function seekTo(t) {
+  if (!player.src) return;
+  playerWant = Math.max(0, Math.min(t, player.duration || t));  // przed wczytaniem: ustawi to loadedmetadata
+  if (player.readyState >= 1) player.currentTime = playerWant;
+  followReset();
+  updateCursor(true);
+  updatePlayerUi();
+}
+
+function seekBars(delta) {
+  if (!tabDataView) return;
+  const bpb = tabDataView.beats_per_bar, b = timeToBeat(player.currentTime + 0.05);
+  const bar = Math.max(0, Math.min(tabDataView.bars - 1, Math.floor(b / bpb) + delta));
+  seekTo(beatToTime(bar * bpb));
+}
+
+// Po nowym wyniku (także ponownej transkrypcji): synchronizacja syntezatora i kursora
+function playerResync() {
+  if (loop && tabDataView && loop.b >= tabDataView.bars) loop = null;
+  followReset();
+  updateLoopUi();
+  updateCursor(false);
+}
+
+function updatePlayerUi() {
+  $('playBtn').innerHTML = player.paused ? PLAY_ICON : PAUSE_ICON;
+  const dur = player.duration || 0;
+  $('playTime').textContent = fmtTime(player.currentTime) + ' / ' + fmtTime(dur);
+  if (!seekDragging) { $('seekBar').max = dur || 1; $('seekBar').value = player.currentTime || 0; }
+}
+
+function updateLoopUi() {
+  const btn = $('loopBtn');
+  btn.textContent = !loop ? t('loop_off') : loop.a === loop.b ? t('loop_bar').replace('{a}', loop.a + 1)
+    : t('loop_bars').replace('{a}', loop.a + 1).replace('{b}', loop.b + 1);
+  btn.classList.toggle('active', !!loop?.on);
+  $('loopClear').style.display = loop ? '' : 'none';
+  drawLoop();
+}
+
+function setLoop(a, b, on = true) {
+  loop = { a: Math.min(a, b), b: Math.max(a, b), on };
+  updateLoopUi();
+  if (on && !player.paused) {
+    const [ta, tb] = loopTimes();
+    if (player.currentTime < ta || player.currentTime >= tb) seekTo(ta);
+  }
+}
+
+// Kursor, pętla i podświetlanie nut — dokładane do SVG po każdym rysowaniu
+function decorateScore() {
+  const svg = $('tabView').querySelector('svg');
+  if (!svg || !scoreLayout) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const loopG = document.createElementNS(ns, 'g');
+  loopG.id = 'loopLayer';
+  svg.insertBefore(loopG, svg.firstChild);
+  const cur = document.createElementNS(ns, 'line');
+  cur.id = 'playCursor';
+  cur.setAttribute('class', 'p-cursor');
+  svg.appendChild(cur);
+  noteEls = new Map();
+  svg.querySelectorAll('[data-n]').forEach(el => {
+    const k = +el.dataset.n;
+    (noteEls.get(k) || noteEls.set(k, []).get(k)).push(el);
+  });
+  playingNote = -1;
+  cursorSys = -1;
+  drawLoop();
+  updateCursor(false);
+}
+
+function drawLoop() {
+  const g = document.getElementById('loopLayer');
+  if (!g || !scoreLayout) return;
+  g.innerHTML = '';
+  if (!loop) return;
+  scoreLayout.bars.filter(b => b.bar >= loop.a && b.bar <= loop.b).forEach(b => {
+    const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('class', 'p-loop');
+    r.setAttribute('x', b.bx);
+    r.setAttribute('y', b.y0);
+    r.setAttribute('width', b.w);
+    r.setAttribute('height', b.y1 - b.y0);
+    if (!loop.on) r.style.opacity = 0.05;
+    g.appendChild(r);
+  });
+}
+
+// x kursora: tuż przed główką / numerem progu nuty, która zaczyna się w tym miejscu
+function barX(b, pos) {
+  return Math.min(b.bx + b.pad + (pos * scoreLayout.sub + 0.5) * b.sw - scoreLayout.rem * 0.65, b.bx + b.w - 2);
+}
+
+function updateCursor(scroll) {
+  const cur = document.getElementById('playCursor');
+  if (!cur || !scoreLayout || !tabDataView) return;
+  const t = player.readyState >= 1 ? player.currentTime : playerWant, bpb = tabDataView.beats_per_bar;
+  let beat = Math.max(0, timeToBeat(t)), bar = Math.floor(beat / bpb);
+  if (bar >= scoreLayout.bars.length) { bar = scoreLayout.bars.length - 1; beat = (bar + 1) * bpb; }
+  const b = scoreLayout.bars[bar], x = barX(b, beat - bar * bpb);
+  cur.setAttribute('x1', x); cur.setAttribute('x2', x);
+  cur.setAttribute('y1', b.y0); cur.setAttribute('y2', b.y1);
+
+  // grana nuta (wyszukiwanie binarne po początkach)
+  const notes = tabDataView.notes;
+  let lo = 0, hi = notes.length - 1, idx = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (notes[mid].start <= t + 0.02) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+  if (idx >= 0 && (player.paused || t >= notes[idx].end)) idx = -1;
+  if (idx !== playingNote) {
+    (noteEls.get(playingNote) || []).forEach(el => el.classList.remove('playing'));
+    (noteEls.get(idx) || []).forEach(el => el.classList.add('playing'));
+    playingNote = idx;
+  }
+
+  // zapis przewija się za kursorem, gdy ten przejdzie do niewidocznego systemu
+  if (scroll && b.sys !== cursorSys) {
+    const box = $('tabView'), svg = box.querySelector('svg');
+    const top = svg.offsetTop + b.top, bottom = svg.offsetTop + b.bottom;
+    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight * 0.15), behavior: 'smooth' });
+    }
+  }
+  cursorSys = b.sys;
+}
+
+let playerRaf = null;
+function playerFrame() {
+  if (player.paused) { playerRaf = null; return; }
+  if (loop?.on && tabDataView) {
+    const [a, b] = loopTimes();
+    if (player.currentTime >= b - 0.01) { player.currentTime = a; followReset(); }
+  }
+  updateCursor(true);
+  updatePlayerUi();
+  playerRaf = requestAnimationFrame(playerFrame);
+}
+
+// ── syntezator nut i klik zgrany z utworem (Web Audio) ──
+function audioCtx() {
+  if (!metroAudioCtx) metroAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (metroAudioCtx.state === 'suspended') metroAudioCtx.resume();
+  return metroAudioCtx;
+}
+
+let synthBus = null, followTimer = null, followNote = 0, followBeat = 0, followNodes = [];
+const FOLLOW_AHEAD = 0.2;  // s nagrania planowane z wyprzedzeniem
+
+function synthNote(midi, when, dur) {
+  const ctx = audioCtx();
+  if (!synthBus) {
+    synthBus = ctx.createGain();
+    synthBus.gain.value = 0.45;
+    synthBus.connect(ctx.destination);
+  }
+  const f0 = 440 * Math.pow(2, (midi - 69) / 12), end = when + Math.max(0.05, dur);
+  const saw = ctx.createOscillator(), sine = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
+  saw.type = 'sawtooth'; saw.frequency.value = f0;
+  sine.type = 'sine'; sine.frequency.value = f0;
+  lp.type = 'lowpass'; lp.Q.value = 1.5;
+  lp.frequency.setValueAtTime(Math.min(5000, f0 * 16), when);       // szarpnięcie: jasny atak, potem ciemniej
+  lp.frequency.setTargetAtTime(Math.max(220, f0 * 3), when, 0.12);
+  g.gain.setValueAtTime(0, when);
+  g.gain.linearRampToValueAtTime(0.6, when + 0.006);
+  g.gain.setTargetAtTime(0.3, when + 0.006, 0.15);
+  g.gain.setTargetAtTime(0, end, 0.025);
+  saw.connect(lp); sine.connect(lp); lp.connect(g); g.connect(synthBus);
+  saw.start(when); sine.start(when);
+  saw.stop(end + 0.2); sine.stop(end + 0.2);
+  followNodes.push({ end: end + 0.2, stop: () => {
+    const now = ctx.currentTime;
+    g.gain.cancelScheduledValues(now);
+    g.gain.setTargetAtTime(0, now, 0.01);
+    try { saw.stop(now + 0.05); sine.stop(now + 0.05); } catch {}
+  } });
+}
+
+function followReset() {
+  followNodes.forEach(n => n.stop());
+  followNodes = [];
+  const t = player.currentTime || 0, notes = tabDataView?.notes || [], beats = tabDataView?.beat_times || [];
+  followNote = notes.findIndex(n => n.end > t + 0.005);
+  if (followNote < 0) followNote = notes.length;
+  followBeat = beats.findIndex(b => b >= t - 0.005);
+  if (followBeat < 0) followBeat = beats.length;
+}
+
+function followTick() {
+  if (player.paused || !tabDataView) return;
+  const ctx = audioCtx(), rate = player.playbackRate || 1, now = player.currentTime;
+  let horizon = now + FOLLOW_AHEAD * rate;
+  if (loop?.on) horizon = Math.min(horizon, loopTimes()[1]);
+  const at = mt => ctx.currentTime + Math.max(0, (mt - now) / rate);
+  const notes = tabDataView.notes, beats = tabDataView.beat_times, bpb = tabDataView.beats_per_bar;
+  while (followNote < notes.length && notes[followNote].start < horizon) {
+    const n = notes[followNote++], s = Math.max(n.start, now);
+    if (synthOn && n.end > now) synthNote(n.pitch, at(s), (n.end - s) / rate);
+  }
+  while (followBeat < beats.length && beats[followBeat] < horizon) {
+    const i = followBeat++;
+    if (clickOn && beats[i] >= now - 0.01) metroPlayClick(at(beats[i]), i % bpb === 0);
+  }
+  followNodes = followNodes.filter(n => n.end > ctx.currentTime);
+}
+
+player.addEventListener('play', () => {
+  followReset();
+  clearInterval(followTimer);
+  followTimer = setInterval(followTick, 25);
+  if (!playerRaf) playerRaf = requestAnimationFrame(playerFrame);
+  updatePlayerUi();
+});
+player.addEventListener('pause', () => {
+  clearInterval(followTimer);
+  followReset();
+  updateCursor(false);
+  updatePlayerUi();
+});
+player.addEventListener('seeked', () => { followReset(); updateCursor(true); updatePlayerUi(); });
+player.addEventListener('ratechange', followReset);
+player.addEventListener('timeupdate', () => { if (player.paused) updatePlayerUi(); });
+player.addEventListener('durationchange', updatePlayerUi);
+player.addEventListener('error', () => {
+  // np. format oryginału, którego przeglądarka nie odtwarza — zostaje podkład i bas
+  if (playerTrack === 'mix' && playerTracks.backing) {
+    document.querySelector('#trackSwitch [data-track="mix"]').disabled = true;
+    delete playerTracks.mix;
+    loadTrack('backing');
+  }
+});
+
+let seekDragging = false;
+$('seekBar').addEventListener('input', e => { seekDragging = true; $('playTime').textContent = fmtTime(+e.target.value) + ' / ' + fmtTime(player.duration); });
+$('seekBar').addEventListener('change', e => { seekDragging = false; seekTo(+e.target.value); });
+$('playBtn').addEventListener('click', playerToggle);
+document.querySelectorAll('#trackSwitch button').forEach(b => b.addEventListener('click', () => loadTrack(b.dataset.track)));
+$('speedSelect').addEventListener('change', () => {
+  player.playbackRate = player.defaultPlaybackRate = playerSpeed();
+  try { localStorage.setItem('basslift_speed', $('speedSelect').value); } catch {}
+});
+$('synthToggle').addEventListener('change', e => {
+  synthOn = e.target.checked;
+  try { localStorage.setItem('basslift_synth', synthOn ? '1' : ''); } catch {}
+  followReset();
+});
+$('clickToggle').addEventListener('change', e => {
+  clickOn = e.target.checked;
+  try { localStorage.setItem('basslift_click', clickOn ? '1' : ''); } catch {}
+  followReset();
+});
+$('loopBtn').addEventListener('click', () => {
+  if (!tabDataView) return;
+  if (loop) { setLoop(loop.a, loop.b, !loop.on); return; }
+  // bez zaznaczenia: zapętl takt pod kursorem
+  const bar = Math.max(0, Math.min(tabDataView.bars - 1, Math.floor(timeToBeat(player.currentTime + 0.01) / tabDataView.beats_per_bar)));
+  setLoop(bar, bar);
+});
+$('loopClear').addEventListener('click', () => { loop = null; updateLoopUi(); });
+try {
+  const sp = localStorage.getItem('basslift_speed');
+  if (sp && [...$('speedSelect').options].some(o => o.value === sp)) $('speedSelect').value = sp;
+  const tr = localStorage.getItem('basslift_track');
+  if (['mix', 'backing', 'bass'].includes(tr)) playerTrack = tr;
+  synthOn = $('synthToggle').checked = !!localStorage.getItem('basslift_synth');
+  clickOn = $('clickToggle').checked = !!localStorage.getItem('basslift_click');
+} catch {}
+document.querySelectorAll('#trackSwitch button').forEach(b => b.classList.toggle('active', b.dataset.track === playerTrack));
+updatePlayerUi();
+
+// Klik w zapis: przewinięcie; przeciągnięcie po taktach (albo Shift+klik, dwuklik): pętla
+function scoreHit(e) {
+  const svg = $('tabView').querySelector('svg');
+  if (!svg || !scoreLayout) return null;
+  const r = svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const inSys = scoreLayout.bars.filter(b => y >= b.top && y <= b.bottom);
+  if (!inSys.length) return null;
+  const b = inSys.find(b => x >= b.bx && x < b.bx + b.w) || (x < inSys[0].bx ? inSys[0] : inSys[inSys.length - 1]);
+  const sub = scoreLayout.sub, bpb = scoreLayout.beatsPerBar;
+  const slot = Math.round((x - b.bx - b.pad) / b.sw - 0.5);
+  const pos = Math.max(0, Math.min(bpb * sub - 1, slot)) / sub;
+  return { bar: b.bar, pos, x, y };
+}
+
+let scoreDrag = null;
+$('tabView').addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const h = scoreHit(e);
+  if (!h) return;
+  e.preventDefault();
+  if (e.shiftKey) {
+    const from = loop ? loop.a : Math.floor(timeToBeat(player.currentTime + 0.01) / tabDataView.beats_per_bar);
+    setLoop(from, h.bar);
+    return;
+  }
+  scoreDrag = { start: h, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!scoreDrag) return;
+  const h = scoreHit(e);
+  if (!h) return;
+  if (h.bar !== scoreDrag.start.bar || Math.hypot(h.x - scoreDrag.start.x, h.y - scoreDrag.start.y) > 8) scoreDrag.moved = true;
+  if (scoreDrag.moved) {
+    loop = { a: Math.min(scoreDrag.start.bar, h.bar), b: Math.max(scoreDrag.start.bar, h.bar), on: true };
+    updateLoopUi();
+  }
+});
+window.addEventListener('mouseup', () => {
+  if (!scoreDrag) return;
+  const { start, moved } = scoreDrag;
+  scoreDrag = null;
+  if (moved) { setLoop(loop.a, loop.b); return; }
+  const bpb = tabDataView.beats_per_bar;
+  if (loop?.on && (start.bar < loop.a || start.bar > loop.b)) { loop.on = false; updateLoopUi(); }  // skok poza pętlę ją wyłącza
+  seekTo(Math.max(0, beatToTime(start.bar * bpb + start.pos) - 0.02));
+});
+$('tabView').addEventListener('dblclick', e => {
+  const h = scoreHit(e);
+  if (h) setLoop(h.bar, h.bar);
+});
+
+// Spacja: odtwarzanie, ←/→: takt wstecz / dalej (poza polami formularza)
+const typingTarget = el => el && (el.isContentEditable || /^(SELECT|TEXTAREA)$/.test(el.tagName) ||
+  (el.tagName === 'INPUT' && !(el.type === 'checkbox' || el.id === 'seekBar')));
+const playerKeys = () => currentMode === 'bass' && $('tabOutput').classList.contains('show');
+document.addEventListener('keydown', e => {
+  if (!playerKeys() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (typingTarget(e.target)) return;
+  if (e.key === ' ') { e.preventDefault(); if (!e.repeat) playerToggle(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); seekBars(1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); seekBars(timeToBeat(player.currentTime) % tabDataView.beats_per_bar > 0.5 ? 0 : -1); }
+  else if (e.key === 'Escape' && loop) { loop = null; updateLoopUi(); }
+});
+// spacja nie „klika” przy okazji przycisku, który ma fokus
+document.addEventListener('keyup', e => { if (e.key === ' ' && playerKeys() && e.target.tagName === 'BUTTON') e.preventDefault(); });
 
 // ─── Skróty i powiększenie (jak w aplikacjach) ───
 let uiZoom = 1;

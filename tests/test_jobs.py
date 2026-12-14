@@ -126,3 +126,14 @@ def test_index_is_not_cached_by_the_webview():
     import server
     r = TestClient(server.app).get("/")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_extract_saves_backing_track_for_the_player(tmp_path, fake_models):
+    store = jobs.JobStore(tmp_path)
+    job = store.submit("extract", upload(tmp_path), params(export_bass=False), wait=True)
+    assert job.state == "done", job.error
+    audio = job.result["audio"]
+    assert audio == {"bass": f"/bass/{job.id}_bass", "backing": f"/bass/{job.id}_backing"}
+    assert (tmp_path / f"{job.id}_backing.wav").exists()
+    again = store.retranscribe(job, params(slider=90), wait=True)
+    assert again.result["audio"] == audio  # ta sama ścieżka — odtwarzanie się nie przerywa

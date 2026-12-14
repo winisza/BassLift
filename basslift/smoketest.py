@@ -82,10 +82,33 @@ def run(window, out: Path, save_dir: Path):
         window.resize(1280, 820)
         time.sleep(0.5)
 
+        # zapis nutowy: główka dla każdej części nuty (łuki), potem z powrotem TAB
+        report["staff_heads_pieces"] = js("""(() => { setScoreView('staff');
+          const r = [document.querySelectorAll('#tabView .s-head').length,
+                     tabDataView.notes.reduce((a, n) => a + n.pieces.length, 0)];
+          setScoreView('tab'); return r; })()""")
+        # przełączenie na „Wokal + Instrumental” i z powrotem nie kasuje transkrypcji
+        js("document.querySelector('.mode-tab[data-mode=\"vocal\"]').click()")
+        time.sleep(0.3)
+        js("document.querySelector('.mode-tab[data-mode=\"bass\"]').click()")
+        time.sleep(0.5)
+        report["result_kept_after_mode_switch"] = js(
+            "document.getElementById('tabOutput').classList.contains('show') && document.querySelectorAll('#tabView .t-fret').length")
+        # odtwarzacz: ścieżki, przewinięcie z kursorem, odtwarzanie (wyciszone)
+        report["player_tracks"] = js("Object.keys(playerTracks)")
+        js("seekTo(beatToTime(4))")
+        time.sleep(1.0)
+        report["player_seek_ok"] = js("Math.abs(player.currentTime - beatToTime(4)) < 0.05")
+        js("player.muted = true; player.play()")
+        time.sleep(1.5)
+        report["player_played"] = js("player.currentTime > beatToTime(4) + 0.5")
+        js("player.pause(); player.muted = false")
+
         # z Findera aplikacja startuje bez LANG — pbpaste oddałby wtedy MacRoman zamiast UTF-8
         env = {**os.environ, "LANG": "en_US.UTF-8"}
         before = subprocess.run(["pbpaste"], capture_output=True, env=env).stdout
-        for btn in ("downloadTabBtn", "downloadMidiBtn", "downloadMusicXmlBtn", "downloadBassBtn", "copyBtn"):
+        for btn in ("downloadTabBtn", "downloadMidiBtn", "downloadMusicXmlBtn", "downloadBassBtn",
+                    "downloadBackingBtn", "copyBtn"):
             js(f"document.getElementById('{btn}').click()")
             time.sleep(1.0)
         report["clipboard_has_tab"] = subprocess.run(["pbpaste"], capture_output=True, env=env).stdout == tab.encode()
