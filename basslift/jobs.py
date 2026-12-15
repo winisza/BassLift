@@ -4,6 +4,8 @@ Przeglądarka dostaje od razu `job_id` i odpytuje o stan (etap + ułamek 0..1).
 Wynik analizy (beaty, tor wysokości, onsety) zostaje w pamięci, więc zmiana
 suwaka, siatki czy stroju przelicza tabulaturę w ułamku sekundy, a zmiana
 silnika liczy od nowa tylko tor wysokości — bez ponownej separacji.
+Stemy i analizy trafiają też do biblioteki (library.py): to samo nagranie
+otwarte ponownie, nawet po restarcie, pomija separację i analizę.
 """
 import base64
 import logging
@@ -15,11 +17,12 @@ import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
 from . import notation, separation, transcribe as tr
+from .library import Library, file_id
 
 log = logging.getLogger("basslift")
 
@@ -35,6 +38,8 @@ def extract_stages(model: str) -> Dict:
 
 
 PITCH_ONLY_STAGES = {"pitch": (0.00, 0.95), "notation": (0.95, 1.00)}
+LIBRARY_STAGES = {"library": (0.00, 0.30), "beats": (0.30, 0.33), "pitch": (0.33, 0.95),
+                  "notation": (0.95, 1.00)}
 SEPARATE_STAGES = {"download": (0.0, 0.0), "separation": (0.00, 0.95), "saving": (0.95, 1.00)}
 
 
@@ -66,9 +71,10 @@ class Job:
 
 
 class JobStore:
-    def __init__(self, cache_dir: Path, busy: Callable = nullcontext):
+    def __init__(self, cache_dir: Path, busy: Callable = nullcontext, library: Optional[Library] = None):
         self.cache_dir = cache_dir
         self.busy = busy                    # presence.job — serwer nie zgaśnie w trakcie
+        self.library = library              # None: bez zapamiętywania na dysku (testy)
         self._jobs: Dict[str, Job] = {}
         self._lock = threading.Lock()
         self._heavy = threading.Lock()      # jedno ciężkie zadanie naraz: RAM i GPU
@@ -119,6 +125,22 @@ class JobStore:
         self._start(job, self._run_extract if kind == "extract" else self._run_separate, wait)
         return job
 
+    def open_library(self, entry_id: str, params: Dict, wait: bool = False) -> Job:
+        """Utwór z biblioteki: stemy i analizy z dysku, bez separacji. KeyError, gdy go nie ma."""
+        meta = self.library.meta(entry_id) if self.library else None
+        model = (meta or {}).get("settings", {}).get("model")
+        if not meta or not model or not self.library.has(entry_id, model):
+            raise KeyError(entry_id)
+        job_id = uuid.uuid4().hex[:12]
+        workdir = self.cache_dir / "jobs" / job_id
+        workdir.mkdir(parents=True, exist_ok=True)
+        job = Job(job_id, "extract", Session(workdir),
+                  {**params, "src": self.library.original(entry_id), "name": meta["name"],
+                   "library_id": entry_id, "library_model": model})
+        self._add(job)
+        self._start(job, self._run_from_library, wait)
+        return job
+
     def retranscribe(self, parent: Job, params: Dict, wait: bool = False) -> Job:
         """Nowa transkrypcja tego samego pliku z innymi ustawieniami — bez separacji."""
         job = Job(uuid.uuid4().hex[:12], "extract", parent.session, {**parent.params, **params})
@@ -151,19 +173,88 @@ class JobStore:
 
     # ── etapy ────────────────────────────────────
     def _run_extract(self, job: Job):
-        report = self._reporter(job, extract_stages(separation.effective_model(job.params["demucs_model"])))
         s, p = job.session, job.params
+        model = separation.effective_model(p["demucs_model"])
+        if self.library:  # to samo nagranie już przetworzone tym modelem: bez separacji
+            try:
+                p["library_id"] = file_id(p["src"])
+            except OSError:
+                p["library_id"] = None
+            if p["library_id"] and self.library.has(p["library_id"], model):
+                p["library_model"] = model
+                return self._run_from_library(job)
+        report = self._reporter(job, extract_stages(model))
         s.sr, stems = _separate(p, report)
         bass, rest = separation.two_stems(stems, "bass")
         source, s.fallback = separation.bass_for_transcription(stems, s.sr)
         separation.save_wav(s.workdir / "source.wav", source, s.sr)
-        separation.save_wav(self.cache_dir / f"{job.id}_bass.wav", bass, s.sr)
-        separation.save_wav(self.cache_dir / f"{job.id}_backing.wav", rest, s.sr)  # do grania z podkładem
-        p["bass_file_id"], p["backing_file_id"] = f"{job.id}_bass", f"{job.id}_backing"
+        self._save_player_audio(job, bass, rest)
         del stems
         s.analyses[p["engine"]] = tr.analyze(source, s.sr, mix=bass + rest, engine=p["engine"],
                                              slider=p["slider"], on_stage=report)
+        if p.get("library_id"):
+            p["library_model"] = p["separation_model"]
+            try:
+                self.library.store(p["library_id"], p.get("name", ""), p["src"], p["library_model"], s.sr,
+                                   bass, rest, source if s.fallback else None, dict(s.analyses), s.fallback)
+            except Exception:  # pełny dysk itp. — wynik i tak pokazujemy
+                log.exception("Biblioteka: nie zapisano %s", p.get("name"))
+                p["library_id"] = None
         job.result = self._render(job, report)
+        self._library_note(job)
+
+    def _run_from_library(self, job: Job):
+        report = self._reporter(job, LIBRARY_STAGES)
+        s, p, lib = job.session, job.params, self.library
+        report("library", 0.0)
+        bass, rest, source, s.sr = lib.stems(p["library_id"], p["library_model"])
+        saved, s.fallback = lib.analyses(p["library_id"], p["library_model"])
+        p["separation_model"] = p["library_model"]
+        report("library", 0.5)
+        separation.save_wav(s.workdir / "source.wav", source, s.sr)
+        self._save_player_audio(job, bass, rest)
+        s.analyses.update(saved)
+        report("library", 1.0)
+        if p["engine"] not in s.analyses:  # inny silnik albo analiza z innej wersji
+            known = next(iter(s.analyses.values()), None)
+            s.analyses[p["engine"]] = tr.analyze(source, s.sr, mix=None if known else bass + rest,
+                                                 engine=p["engine"], slider=p["slider"],
+                                                 grid=known.grid if known else None, on_stage=report)
+            self._library_add_analysis(job)
+        job.result = self._render(job, report)
+        self._library_note(job)
+
+    def _save_player_audio(self, job: Job, bass: np.ndarray, rest: np.ndarray):
+        """Bas i podkład bez basu jako WAV w cache: odtwarzacz i „Zapisz”."""
+        p = job.params
+        separation.save_wav(self.cache_dir / f"{job.id}_bass.wav", bass, job.session.sr)
+        separation.save_wav(self.cache_dir / f"{job.id}_backing.wav", rest, job.session.sr)
+        p["bass_file_id"], p["backing_file_id"] = f"{job.id}_bass", f"{job.id}_backing"
+
+    def _library_add_analysis(self, job: Job):
+        p = job.params
+        if self.library and p.get("library_id"):
+            try:
+                self.library.add_analysis(p["library_id"], p["library_model"], p["engine"],
+                                          job.session.analyses[p["engine"]])
+            except Exception:
+                log.exception("Biblioteka: nie zapisano analizy")
+
+    def _library_note(self, job: Job):
+        """Ostatnie ustawienia i podsumowanie wyniku do biblioteki (lista, ponowne otwarcie)."""
+        p, r = job.params, job.result
+        if not (self.library and p.get("library_id")):
+            return
+        try:
+            self.library.note(p["library_id"],
+                              settings={"model": p["library_model"], "engine": p["engine"],
+                                        "slider": p["slider"], "quantize": p["quantize"],
+                                        "tuning": p["tuning"]},
+                              summary={"bpm": r["bpm"], "notes": r["note_count"], "duration": r["duration"],
+                                       "key": r["tab_data"]["concert_key"], "tuning": r["tuning"],
+                                       "time_sig": r["time_sig"]})
+        except Exception:
+            log.exception("Biblioteka: nie zapisano ustawień")
 
     def _run_retranscribe(self, job: Job):
         s, p = job.session, job.params
@@ -177,9 +268,11 @@ class JobStore:
             known = next(iter(s.analyses.values()))
             s.analyses[p["engine"]] = tr.analyze(source, s.sr, engine=p["engine"], slider=p["slider"],
                                                  grid=known.grid, on_stage=report)
+            self._library_add_analysis(job)
         else:
             report = self._reporter(job, {"notation": (0.0, 1.0)})
         job.result = self._render(job, report)
+        self._library_note(job)
 
     def _render(self, job: Job, report) -> Dict:
         """Szybka część: segmentacja, kwantyzacja i zapis — powtarzana przy zmianie ustawień."""
@@ -190,7 +283,8 @@ class JobStore:
         grid = result.grid
         tab = notation.generate_tab(result.notes, grid, p["tuning"], result.quantize_mode,
                                     result.tuning_cents)
-        xml = notation.notes_to_musicxml(result.notes, grid)
+        info = notation.tuning_info(p["tuning"])
+        xml = notation.notes_to_musicxml(result.notes, grid, info["transpose"])
         log.info("  %s: %d nut, %.1f BPM, %d/4, siatka %s, strój %+.0f ct", job.id, len(result.notes),
                  grid.bpm, grid.beats_per_bar, result.quantize_mode, result.tuning_cents)
         return {
@@ -200,7 +294,7 @@ class JobStore:
             "bpm": grid.bpm,
             "note_count": len(result.notes),
             "duration": round(result.duration, 1),
-            "tuning": ",".join(p["tuning"]),
+            "tuning": ",".join(info["names"]),
             "time_sig": grid.beats_per_bar,
             "tuning_cents": result.tuning_cents,
             "grid": notation.QUANT_LABELS.get(result.quantize_mode, "1/16"),
@@ -211,7 +305,10 @@ class JobStore:
             "musicxml_b64": base64.b64encode(xml.encode("utf-8")).decode() if xml else None,
             "bass_download_id": p["bass_file_id"] if p["export_bass"] else None,
             # odtwarzacz: zawsze, niezależnie od eksportu
-            "audio": {"bass": f"/bass/{p['bass_file_id']}", "backing": f"/bass/{p['backing_file_id']}"},
+            "audio": {"bass": f"/bass/{p['bass_file_id']}", "backing": f"/bass/{p['backing_file_id']}",
+                      **({"mix": f"/api/library/{p['library_id']}/original"} if p.get("library_id") else {})},
+            "library_id": p.get("library_id"),
+            "name": p.get("name"),
         }
 
     def _run_separate(self, job: Job):
@@ -242,13 +339,25 @@ def _separate(p: Dict, report):
 ALLOWED_MODELS = {"bs_roformer_sw", "htdemucs", "htdemucs_ft", "mdx_extra"}
 
 
+class BadParams(ValueError):
+    """Błędny parametr formularza (serwer odpowiada 400)."""
+
+
+def parse_tuning(tuning: str) -> List[str]:
+    """„E,A,D,G” / „Eb,Ab,Db,Gb” / „B,E,A,D,G” -> nazwy strun od najgrubszej (4 albo 5)."""
+    names = [x.strip() for x in tuning.split(",")]
+    if len(names) not in (4, 5) or any(notation.parse_note(x) is None for x in names):
+        raise BadParams(f"Nieprawidłowy strój: {tuning!r} (4 albo 5 nut, np. E,A,D,G lub B,E,A,D,G)")
+    return [notation.note_display(x) for x in names]
+
+
 def extract_params(demucs_model: str, note_threshold: int, tuning: str, export_midi: str,
                    export_bass: str, quantize: str, transcription_engine: str) -> Dict:
     """Parametry formularza -> słownik zadania (wspólne dla /extract i /api/jobs)."""
     return {
         "demucs_model": demucs_model if demucs_model in ALLOWED_MODELS else separation.DEFAULT_MODEL,
         "slider": int(np.clip(note_threshold, 0, 127)),
-        "tuning": [x.strip().upper() for x in tuning.split(",")],
+        "tuning": parse_tuning(tuning),
         "export_midi": export_midi == "yes",
         "export_bass": export_bass == "yes",
         "quantize": quantize if quantize in ("auto", "8", "8t", "16", "16t") else "auto",

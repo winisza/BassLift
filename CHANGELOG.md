@@ -10,12 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Ideas under consideration (no commitments):
 
 - Triplet quantization improvements for swing/jazz feel
-- Drop tunings UI presets (Drop D, Drop C, BEAD, etc.)
-- 5-string bass support (B0 lowest)
 - Web UI hosted version (no local backend needed)
 
 ### Added
 
+- **Song library** in the sidebar: every extracted song is kept on disk (original, bass and backing as FLAC, analysis) under `~/Library/Application Support/BassLift/library`. Clicking a song reopens it in ~0.1 s, without separation or pitch tracking, with the settings last used for it (tuning, threshold, grid, engine). Uploading the same recording again (matched by SHA-256, any file name) is just as fast. Size limit 1–50 GB (default 3 GB) with least-recently-opened eviction; remove a song with ✕ (two clicks); search field from 7 songs up. API: `GET /api/library`, `POST /api/library/{id}/open`, `GET /api/library/{id}/original`, `DELETE /api/library/{id}`, `POST /api/library/limit`
+- **Tuning presets** in a drop-down: Standard, Drop D, ½ step down, whole step down, Drop C, low B (B E A D), tenor (A D G C), 5-string (B E A D G), 5-string high C; *Custom* lets you type each string (D, Eb, F#; H and es/is accepted). The choice is remembered; changing it re-computes the tab in a fraction of a second
+- **5-string bass**: tab, ASCII tab and fingering for 5 strings (`tuning=B,E,A,D,G`)
+- Notes that can't be played in the chosen tuning are kept (notation, player) and marked with a red `?` in the tab; the result bar counts them and suggests a tuning that fits, switching on click
+- Tunings lowered as a whole are written like in published bass books: notation as in standard tuning / Drop D, a line above the score (e.g. *Tune down ½ step: E♭–A♭–D♭–G♭*), key shown as sounding key plus written key. `tab_data` has `tuning` (names, open strings, base, transpose), `concert_key`, `out_of_range` and per-note `out`
 - **Practice mode** under the score: play the original, the backing track without bass, or the isolated bass; a cursor follows the music and the note being played lights up; click the score to jump there, drag across bars for an A–B loop (Shift+click extends it, double-click loops one bar); tempo 50–120% without changing pitch; optional synthesized playback of the transcription on top of the recording (to check it by ear) and a click on the detected beats. Space plays/pauses, ←/→ jump a bar, Esc clears the loop. Track, tempo, synth and click choices are remembered
 - **Standard notation in bass clef**: switch between TAB, notation, and notation + TAB in one system. The key is estimated from the notes (Krumhansl–Kessler profiles) and shown as a key signature; notes are spelled in that key, accidentals last until the bar line, ledger lines, ties across bar lines and system breaks, beams, flags, dots, triplets and rests are drawn. Written an octave above sounding, as usual for bass. The view is remembered
 - Backing track without bass is saved with every extraction (download from the *Save* menu); job results include `audio.bass` / `audio.backing` paths for the player and `tab_data` has `key`, per-note `pitch`, `start`/`end`, `staff`, `pieces`, `tail`, and `beat_times`
@@ -23,6 +26,8 @@ Ideas under consideration (no commitments):
 
 ### Changed
 
+- MusicXML: in tunings lowered as a whole, notes are written as in standard tuning with the matching `<transpose>` interval
+- Tuning names shown as Eb, F# (were upper-cased, e.g. EB); an invalid tuning is rejected with HTTP 400 instead of silently becoming E
 - MusicXML: key signature from the detected key, notes spelled in that key, written an octave up with an octave-transposition element (so notation programs show bass notation and play the right pitch)
 - Download buttons grouped into one *Save* menu
 - **Desktop-style window** instead of a scrolling page: toolbar, sidebar (file, settings as a form, run, progress), result area filling the window, metronome as a bottom bar; panels resize with the window, only the tab area scrolls; single-column fallback below 900 px (phone, tablet)
@@ -32,6 +37,8 @@ Ideas under consideration (no commitments):
 
 ### Fixed
 
+- Notes below the lowest string (e.g. D1 in standard tuning) disappeared from the tab, the notation and the player; they are now kept and marked
+- Result pills (tuning, key, etc.) now follow a language switch
 - Switching to *Vocals + Instrumental* and back no longer discards the bass transcription (and vice versa): each mode keeps its own result, player and re-transcription settings
 - A note held across a bar line was drawn as a rest in the next bar; it is now a tied note
 - BassLift.app could show the previous version's interface for hours after an update: WKWebView heuristically cached the page (no `Cache-Control`). The page is now served with `Cache-Control: no-cache` and the window loads it with a one-off query parameter

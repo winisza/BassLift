@@ -104,6 +104,34 @@ def run(window, out: Path, save_dir: Path):
         report["player_played"] = js("player.currentTime > beatToTime(4) + 0.5")
         js("player.pause(); player.muted = false")
 
+        # strój z listy: 5 strun przelicza TAB (bez nowej separacji), potem powrót do stroju sprzed testu
+        def wait_strings(notes):
+            want = json.dumps(",".join(notes))
+            for _ in range(75):
+                time.sleep(0.2)
+                if js(f"!retranscribeRunning && tabDataView.strings.slice().reverse().join(',') === {want}"):
+                    return True
+            return False
+        tuning_before = js("tuningNotes.slice()")
+        js("(() => { const s = document.getElementById('tuningPreset'); s.value = 'std5'; s.dispatchEvent(new Event('change')); })()")
+        report["tuning_5_strings"] = wait_strings(["B", "E", "A", "D", "G"]) and js(
+            "[tabDataView.strings.join(' '), document.querySelectorAll('#tuningStrings input').length]")
+        js(f"setTuning({json.dumps(tuning_before)})")
+        report["tuning_restored"] = wait_strings(tuning_before) and js("tabData") == tab
+
+        # biblioteka (osobny katalog testu): utwór jest na liście i otwiera się z niej bez separacji
+        js("loadLibrary()")
+        time.sleep(0.5)
+        report["library_entries"] = js("library.entries.map(e => e.name)")
+        js("window.__libT = performance.now(); window.__libDone = false; "
+           "openFromLibrary(library.entries[0]).then(() => { window.__libT = performance.now() - window.__libT; window.__libDone = true; })")
+        for _ in range(100):
+            time.sleep(0.1)
+            if js("window.__libDone"):
+                break
+        report["library_open_seconds"] = round(js("window.__libT") / 1000, 2)
+        report["library_same_tab"] = js("tabData") == tab and js("document.getElementById('errorBox').textContent") == ""
+
         # z Findera aplikacja startuje bez LANG — pbpaste oddałby wtedy MacRoman zamiast UTF-8
         env = {**os.environ, "LANG": "en_US.UTF-8"}
         before = subprocess.run(["pbpaste"], capture_output=True, env=env).stdout

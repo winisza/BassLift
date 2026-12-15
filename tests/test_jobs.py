@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from basslift import jobs, rhythm, separation, transcribe as tr  # noqa: E402
+from basslift.library import Library  # noqa: E402
 from test_pipeline import make_grid, pitch_track  # noqa: E402
 
 SR = 22050
@@ -137,3 +138,114 @@ def test_extract_saves_backing_track_for_the_player(tmp_path, fake_models):
     assert (tmp_path / f"{job.id}_backing.wav").exists()
     again = store.retranscribe(job, params(slider=90), wait=True)
     assert again.result["audio"] == audio  # ta sama ścieżka — odtwarzanie się nie przerywa
+
+
+def test_bad_tuning_is_rejected_with_400():
+    from fastapi.testclient import TestClient
+    import server
+    r = TestClient(server.app).post("/api/jobs", files={"file": ("a.wav", b"RIFF")},
+                                    data={"tuning": "E,A,X,G"})
+    assert r.status_code == 400 and "strój" in r.json()["detail"]
+    from basslift import jobs
+    assert jobs.parse_tuning("eb, ab, db, gb") == ["Eb", "Ab", "Db", "Gb"]
+    assert jobs.parse_tuning("B,E,A,D,G") == ["B", "E", "A", "D", "G"]
+
+
+# ── biblioteka utworów ──────────────────────────
+def lib_store(tmp_path):
+    return jobs.JobStore(tmp_path / "cache", library=Library(tmp_path / "lib"))
+
+
+def upload_named(tmp_path, name, data=b"song-bytes"):
+    f = tmp_path / name
+    f.write_bytes(data)
+    return f
+
+
+def test_same_file_again_skips_separation_and_analysis(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(name="Song.wav"), wait=True)
+    assert first.state == "done", first.error
+    lib_id = first.result["library_id"]
+    assert lib_id and first.result["audio"]["mix"] == f"/api/library/{lib_id}/original"
+    # to samo nagranie pod inną nazwą (np. po restarcie): bez separacji i bez analizy
+    again = store.submit("extract", upload_named(tmp_path, "b.wav"), params(name="Copy.wav"), wait=True)
+    assert again.state == "done", again.error
+    assert fake_models["separate"] == 1 and len(fake_models["analyze"]) == 1
+    assert again.result["library_id"] == lib_id
+    assert again.result["tab"] == first.result["tab"]
+    assert (tmp_path / "cache" / f"{again.result['audio']['backing'].rsplit('/', 1)[1]}.wav").exists()
+    # inne nagranie: nowy wpis
+    other = store.submit("extract", upload_named(tmp_path, "c.wav", b"other"), params(), wait=True)
+    assert fake_models["separate"] == 2 and other.result["library_id"] != lib_id
+
+
+def test_open_from_library_restores_last_settings_and_new_engine_is_kept(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(name="Song.wav"), wait=True)
+    lib_id = first.result["library_id"]
+    store.retranscribe(first, params(tuning=["D", "A", "D", "G"], engine="pyin"), wait=True)
+    entry = store.library.entries()[0]
+    assert entry["name"] == "Song.wav" and entry["settings"]["tuning"] == ["D", "A", "D", "G"]
+    assert entry["settings"]["engine"] == "pyin" and entry["summary"]["notes"] == 3
+    assert (tmp_path / "lib" / lib_id / "original.wav").read_bytes() == b"song-bytes"
+    # nowy serwer (pusta pamięć), ten sam katalog biblioteki: obie analizy są na dysku
+    fresh = jobs.JobStore(tmp_path / "cache2", library=Library(tmp_path / "lib"))
+    for engine in ("crepe", "pyin"):
+        job = fresh.open_library(lib_id, params(engine=engine), wait=True)
+        assert job.state == "done", job.error
+        assert job.result["name"] == "Song.wav" and job.result["library_id"] == lib_id
+    assert fake_models["separate"] == 1 and len(fake_models["analyze"]) == 2  # crepe + pyin raz
+    with pytest.raises(KeyError):
+        fresh.open_library("0" * 24, params())
+
+
+def test_unreadable_analysis_is_recomputed_from_stems(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(), wait=True)
+    lib_id = first.result["library_id"]
+    pkl = next((tmp_path / "lib" / lib_id).glob("*/analysis.pkl"))
+    pkl.write_bytes(b"not a pickle")
+    job = jobs.JobStore(tmp_path / "c2", library=Library(tmp_path / "lib")).open_library(lib_id, params(), wait=True)
+    assert job.state == "done", job.error
+    assert fake_models["separate"] == 1 and fake_models["analyze"][-1]["grid_reused"] is False
+
+
+def test_library_limit_evicts_least_recently_opened(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    ids = []
+    for i in range(3):
+        job = store.submit("extract", upload_named(tmp_path, f"{i}.wav", bytes([i]) * 10), params(name=f"{i}.wav"), wait=True)
+        ids.append(job.result["library_id"])
+    sizes = {e["id"]: e["size"] for e in store.library.entries()}
+    # limit na dwa utwory: znika najdawniej otwierany (pierwszy)
+    store.library.set_limit((sizes[ids[1]] + sizes[ids[2]] + 100) / 1024 ** 3)
+    assert [e["id"] for e in store.library.entries()] == [ids[2], ids[1]]
+    assert store.library.delete(ids[1]) and not store.library.delete(ids[1])
+
+
+def test_library_api(tmp_path, fake_models, monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+    lib = Library(tmp_path / "lib")
+    monkeypatch.setattr(server, "library", lib)
+    monkeypatch.setattr(server, "jobs_store", jobs.JobStore(tmp_path / "cache", library=lib))
+    client = TestClient(server.app)
+    r = client.post("/api/jobs", files={"file": ("My Song.wav", b"RIFFdata")},
+                    data={"kind": "extract", "demucs_model": "htdemucs"})
+    job_id = r.json()["job_id"]
+    for _ in range(200):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["state"] in ("done", "error"):
+            break
+    assert job["state"] == "done", job["error"]
+    listing = client.get("/api/library").json()
+    entry = listing["entries"][0]
+    assert entry["name"] == "My Song.wav" and listing["used"] > 0 and listing["limit"] > 0
+    assert client.get(f"/api/library/{entry['id']}/original").content == b"RIFFdata"
+    opened = client.post(f"/api/library/{entry['id']}/open", data={"tuning": "B,E,A,D,G"}).json()
+    assert client.get(f"/api/jobs/{opened['job_id']}").status_code == 200
+    assert client.delete(f"/api/library/{entry['id']}").status_code == 200
+    assert client.post(f"/api/library/{entry['id']}/open").status_code == 404
+    assert client.get("/api/library/../../etc/original").status_code == 404
+    assert client.post("/api/library/limit", data={"limit_gb": "0.1"}).status_code == 400

@@ -14,24 +14,65 @@ import numpy as np
 from .rhythm import SUBDIVISIONS, BeatGrid
 
 NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
-FLATS = {"DB": "C#", "EB": "D#", "GB": "F#", "AB": "G#", "BB": "A#"}
-STANDARD_OPEN = [28, 33, 38, 43]  # E1 A1 D2 G2 — od najgrubszej struny
+LETTERS = "CDEFGAB"
+# Puste struny od najgrubszej: E1 A1 D2 G2, w 5-strunowym dochodzi B0
+STANDARD_OPEN = {4: [28, 33, 38, 43], 5: [23, 28, 33, 38, 43]}
+# Stroje odniesienia. Strój obniżony o 1–4 półtony w całości zapisuje się w nutach jak
+# odniesienie (konwencja wydawnictw basowych: nuta na pięciolinii = to samo miejsce na gryfie)
+REFERENCE_TUNINGS = {"standard": [28, 33, 38, 43], "drop_d": [26, 33, 38, 43],
+                     "standard5": [23, 28, 33, 38, 43], "high_c5": [28, 33, 38, 43, 48]}
+MAX_TUNE_DOWN = 4
 MAX_FRET = 20
+LETTER_PC = [0, 2, 4, 5, 7, 9, 11]  # C D E F G A H
 QUANT_LABELS = {"8": "1/8", "8t": "1/8T", "16": "1/16", "16t": "1/16T"}
 
 
 # ────────────────────────────────────────────────
 # Strój i palcowanie
 # ────────────────────────────────────────────────
+def parse_note(name: str) -> Optional[Tuple[int, int]]:
+    """Nazwa nuty -> (litera 0=C..6=B, alteracja). Przyjmuje E, Eb, E♭, F#, F♯, a także H
+    (= B) oraz polskie es/is (Es, As, Fis). B to B (H), nie B-moll po polsku."""
+    s = name.strip().replace("♭", "b").replace("♯", "#").upper()
+    if s[:1] == "H":
+        s = "B" + s[1:]
+    if not s or s[0] not in LETTERS:
+        return None
+    alter = {"": 0, "#": 1, "B": -1, "IS": 1, "ES": -1, "S": -1}.get(s[1:])
+    return None if alter is None else (LETTERS.index(s[0]), alter)
+
+
+def note_display(name: str) -> str:
+    """Nazwa nuty do wyświetlenia: Eb, F#, E."""
+    letter, alter = parse_note(name) or (2, 0)
+    return LETTERS[letter] + {0: "", 1: "#", -1: "b"}[alter]
+
+
 def tuning_to_midi(tuning_list: List[str]) -> List[int]:
-    """Nazwy strun (od najgrubszej) -> MIDI pustych strun. Oktawa najbliższa standardowi,
-    więc drop D daje D1, a B-E-A-D daje B0 (stary kod miał oktawy wpisane na sztywno)."""
+    """Nazwy strun (od najgrubszej; 4 albo 5) -> MIDI pustych strun. Oktawa najbliższa
+    standardowi, więc drop D daje D1, a B-E-A-D daje B0."""
+    ref = STANDARD_OPEN[5 if len(tuning_list) == 5 else 4]
     out = []
-    for i, name in enumerate(tuning_list[:4]):
-        n = FLATS.get(name.strip().upper(), name.strip().upper())
-        idx = NOTE_NAMES.index(n) if n in NOTE_NAMES else 4
-        out.append(min((12 * o + idx for o in range(6)), key=lambda m: (abs(m - STANDARD_OPEN[i]), m)))
+    for i, name in enumerate(tuning_list[:len(ref)]):
+        letter, alter = parse_note(name) or (None, 0)
+        pc = ref[i] % 12 if letter is None else (LETTER_PC[letter] + alter) % 12
+        out.append(min((12 * o + pc for o in range(6)), key=lambda m: (abs(m - ref[i]), m)))
     return out
+
+
+def tuning_info(tuning_list: List[str]) -> Dict:
+    """Nazwy i MIDI pustych strun oraz `transpose`: o ile półtonów strój jest obniżony
+    względem stroju odniesienia `base` (standard, drop_d, standard5, high_c5). Nuty
+    zapisuje się wtedy o tyle wyżej, niż brzmią — jak w śpiewnikach basowych."""
+    open_ = tuning_to_midi(tuning_list)
+    base, down = None, 0
+    for name, ref in REFERENCE_TUNINGS.items():
+        diffs = {r - o for r, o in zip(ref, open_)} if len(ref) == len(open_) else set()
+        if len(diffs) == 1 and 0 <= min(diffs) <= MAX_TUNE_DOWN:
+            base, down = name, min(diffs)
+            break
+    return {"names": [note_display(n) for n in tuning_list[:len(open_)]], "open": open_,
+            "base": base, "transpose": down}
 
 
 def fingering(pitches: List[int], open_pitches: List[int]) -> List[Optional[Tuple[int, int]]]:
@@ -81,7 +122,6 @@ def fingering(pitches: List[int], open_pitches: List[int]) -> List[Optional[Tupl
 KK_MAJOR = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
 KK_MINOR = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
 MAJOR_FIFTHS = [0, -5, 2, -3, 4, -1, 6, 1, -4, 3, -2, 5]  # tonika dur (klasa wysokości) -> znaki
-LETTER_PC = [0, 2, 4, 5, 7, 9, 11]                         # C D E F G A H
 SHARP_ORDER = [3, 0, 4, 1, 5, 2, 6]                        # F C G D A E H; bemole odwrotnie
 
 
@@ -140,16 +180,19 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     if not notes:
         return "(brak wykrytych nut — spróbuj obniżyć próg pewności)"
 
-    names = [n.strip().upper() or "?" for n in tuning_list[:4]]
+    info = tuning_info(tuning_list)
+    names, open_ = info["names"], info["open"]
     sub = SUBDIVISIONS.get(quantize_mode, 4)
     bpb = grid.beats_per_bar
     cols, cw = sub * bpb, 3
     bars_per_line = max(1, 100 // (cols * cw + 1))
 
-    cells: Dict[Tuple[int, int], Tuple[int, int]] = {}
-    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], tuning_to_midi(tuning_list))):
-        if pos is None:
-            continue
+    cells: Dict[Tuple[int, int], Tuple[int, object]] = {}
+    outside = 0
+    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], open_)):
+        if pos is None:  # poza zakresem stroju: „?” na skrajnej strunie
+            outside += 1
+            pos = (0 if n["pitch"] < min(open_) else len(open_) - 1, "?")
         slot = int(round(n["beat"] * sub))
         cells.setdefault(divmod(slot, cols), pos)
     n_bars = max(bar for bar, _ in cells) + 1 if cells else 1
@@ -158,7 +201,7 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     for first in range(0, n_bars, bars_per_line):
         bars = range(first, min(first + bars_per_line, n_bars))
         out.append("   " + "".join(str(b + 1).ljust(cols * cw + 1) for b in bars))
-        for si in reversed(range(4)):  # G na górze
+        for si in reversed(range(len(names))):  # najcieńsza na górze
             row = names[si].ljust(2) + "|"
             for b in bars:
                 for c in range(cols):
@@ -172,6 +215,8 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
               f"Siatka: {QUANT_LABELS.get(quantize_mode, '1/16')}   Metrum: {bpb}/4")
     if abs(tuning_cents) >= 10:
         footer += f"   Nagranie: {tuning_cents:+.0f} centow od A=440"
+    if outside:
+        footer += f"   Poza zakresem stroju (?): {outside}"
     return "\n".join(out + [footer])
 
 
@@ -185,16 +230,23 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     Nuta: takt, pozycja (w ćwierćnutach od początku taktu), struna (0 = najwyższa), próg,
     wartość w swoim takcie (kind/dots/triplet), `tail` — ciąg dalszy w kolejnych taktach,
     `pieces` — części połączone łukami do zapisu nutowego, `staff` — pozycja na pięciolinii
-    i znak chromatyczny, `pitch`/`start`/`end` — wysokość MIDI i czas w nagraniu.
+    i znak chromatyczny, `pitch`/`start`/`end` — wysokość MIDI (brzmiąca) i czas w nagraniu,
+    `out` — "low"/"high", gdy nuty nie da się zagrać w tym stroju (wtedy `fret` = None).
+    `key` to tonacja zapisu (w stroju obniżonym przesunięta o `tuning.transpose`),
+    `concert_key` — tonacja brzmiąca.
     Pauzy wypełniają luki; `beat_times` to czasy kolejnych beatów od „raz” taktu 1."""
-    names = [n.strip().upper() or "?" for n in tuning_list[:4]]
+    info = tuning_info(tuning_list)
+    open_, shift = info["open"], info["transpose"]
     bpb = grid.beats_per_bar
     capacity = bpb * DIVISIONS
-    key = estimate_key(notes)
+    # strój obniżony w całości: nuty zapisane wyżej o `shift`, tonacja też (zapis jak w śpiewnikach)
+    key = estimate_key([{**n, "pitch": n["pitch"] + shift} for n in notes])
+    concert_key = estimate_key(notes) if shift else key
     placed, occupied = [], {}
-    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], tuning_to_midi(tuning_list))):
-        if pos is None:  # poza gryfem — pomijane jak w ASCII
-            continue
+    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], open_)):
+        # poza zakresem stroju: zostaje w nutach i odtwarzaczu, w TAB „?” na skrajnej strunie
+        out = None if pos else ("low" if n["pitch"] < min(open_) else "high")
+        string = len(open_) - 1 - pos[0] if pos else (len(open_) - 1 if out == "low" else 0)
         start, length = int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS)))
         bar, off = divmod(start, capacity)
         dur = min(length, capacity - off)
@@ -205,7 +257,8 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
             occupied.setdefault(b, []).append((0, d))
             left, b = left - d, b + 1
         placed.append({"bar": bar, "pos": round(off / DIVISIONS, 4), "dur": round(dur / DIVISIONS, 4),
-                       "string": 3 - pos[0], "fret": pos[1], **_value(dur), "tail": tail,
+                       "string": string, "fret": pos[1] if pos else None, "out": out,
+                       **_value(dur), "tail": tail,
                        "pieces": [{"bar": pb, "pos": round(po / DIVISIONS, 4), **_value(pd)}
                                   for pb, po, pd in _note_pieces(start, length, capacity)],
                        "pitch": n["pitch"], "start": n["start"], "end": n["end"]})
@@ -215,7 +268,7 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     # Znaki chromatyczne: obowiązują do końca taktu na tej samej pozycji; łuk ich nie powtarza
     alters, bar_state, state = key_alters(key["fifths"]), None, {}
     for n in placed:
-        step, alter = staff_step(n["pitch"], key)
+        step, alter = staff_step(n["pitch"] + shift, key)
         if n["bar"] != bar_state:
             bar_state, state = n["bar"], {}
         n["staff"] = {"step": step, "acc": alter if alter != state.get(step, alters[step % 7]) else None}
@@ -231,10 +284,12 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
             cursor = max(cursor, end)
 
     beat_times = grid.to_seconds(np.arange(n_bars * bpb + 1, dtype=float))
-    return {"strings": list(reversed(names)), "beats_per_bar": bpb,
+    return {"strings": list(reversed(info["names"])), "beats_per_bar": bpb,
             "subdivision": SUBDIVISIONS.get(quantize_mode, 4), "bars": n_bars, "bpm": grid.bpm,
             "grid": QUANT_LABELS.get(quantize_mode, "1/16"), "notes": placed, "rests": rests,
-            "key": key, "beat_times": [round(float(t), 4) for t in np.atleast_1d(beat_times)]}
+            "key": key, "concert_key": concert_key, "tuning": info,
+            "out_of_range": sum(1 for n in placed if n["out"]),
+            "beat_times": [round(float(t), 4) for t in np.atleast_1d(beat_times)]}
 
 
 def _value(divs: int) -> Dict:
@@ -356,15 +411,22 @@ def _add_note(measure, spelled: Optional[Tuple[int, int, int]], piece, tie_start
             ET.SubElement(notations, "tied", type="start")
 
 
-def notes_to_musicxml(notes: List[Dict], grid: BeatGrid) -> Optional[str]:
+# Interwał od zapisu do brzmienia w stroju obniżonym o k półtonów: (stopnie, półtony).
+# ½ tonu: E zapisane brzmi Es (stroje „Eb”), cały ton: E -> D, 1½: E -> Cis, 2: E -> C
+TUNE_DOWN_INTERVAL = {0: (0, 0), 1: (0, -1), 2: (-1, -2), 3: (-2, -3), 4: (-2, -4)}
+
+
+def notes_to_musicxml(notes: List[Dict], grid: BeatGrid, transpose: int = 0) -> Optional[str]:
+    """`transpose` — o ile półtonów strój jest obniżony (tuning_info): nuty zapisane wyżej,
+    a <transpose> mówi programom nutowym, jak to brzmi."""
     if not notes:
         return None
     bpb = grid.beats_per_bar
     capacity = bpb * DIVISIONS
-    key = estimate_key(notes)
+    key = estimate_key([{**n, "pitch": n["pitch"] + transpose} for n in notes])
     # zapis jak w nutach basowych: oktawę wyżej, <transpose> mówi programom, jak to brzmi
     events = [(int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS))),
-               spell(n["pitch"] + 12, key)) for n in notes]
+               spell(n["pitch"] + 12 + transpose, key)) for n in notes]
     n_measures = max(1, math.ceil(max(s + d for s, d, _ in events) / capacity))
 
     root = ET.Element("score-partwise", version="4.0")
@@ -384,10 +446,11 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid) -> Optional[str]:
             clef = ET.SubElement(attrs, "clef")
             ET.SubElement(clef, "sign").text = "F"
             ET.SubElement(clef, "line").text = "4"
-            transpose = ET.SubElement(attrs, "transpose")
-            ET.SubElement(transpose, "diatonic").text = "0"
-            ET.SubElement(transpose, "chromatic").text = "0"
-            ET.SubElement(transpose, "octave-change").text = "-1"
+            diatonic, chromatic = TUNE_DOWN_INTERVAL[transpose]
+            tr_el = ET.SubElement(attrs, "transpose")
+            ET.SubElement(tr_el, "diatonic").text = str(diatonic)
+            ET.SubElement(tr_el, "chromatic").text = str(chromatic)
+            ET.SubElement(tr_el, "octave-change").text = "-1"
             direction = ET.SubElement(measure, "direction", placement="above")
             metro = ET.SubElement(ET.SubElement(direction, "direction-type"), "metronome")
             ET.SubElement(metro, "beat-unit").text = "quarter"

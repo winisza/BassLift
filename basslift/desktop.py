@@ -109,6 +109,8 @@ def main(on_ready: Optional[Callable] = None):
         from basslift import smoketest
         save_dir = Path(tempfile.mkdtemp(prefix="basslift_save_"))
         os.environ["BASSLIFT_SAVE_DIR"] = str(save_dir)
+        # osobna biblioteka: test nie dopisuje swojego nagrania do utworów użytkownika
+        os.environ["BASSLIFT_LIBRARY_DIR"] = tempfile.mkdtemp(prefix="basslift_library_")
         out = Path(os.environ["BASSLIFT_SMOKETEST"])
         on_ready = lambda window: smoketest.run(window, out, save_dir)  # noqa: E731
     import uvicorn

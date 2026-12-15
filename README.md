@@ -29,7 +29,7 @@ On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windo
 3. **Pitch:** [CREPE](https://github.com/maxrmorrison/torchcrepe) (default, `full` model) or librosa `pyin` (faster, less accurate). The tuning offset of the whole recording is estimated and removed before rounding to notes.
 4. **Notes:** stable-pitch segments are split at bass onsets (repeated notes) and their starts are pulled to the onset (the pitch tracker reacts late).
 5. **Quantization:** to subdivisions of the *detected beats*, not a fixed 60/BPM grid from 0 s. The *Auto* grid picks 1/16 or 1/8T (shuffle) per song.
-6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), drop tunings and B-E-A-D get correct octaves. MIDI export carries a tempo map; MusicXML has ties across bar lines, dotted/triplet values, the estimated key and bass-clef octave transposition.
+6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), for 4- or 5-string tunings; drop tunings and B-E-A-D get correct octaves. Notes that can't be played in the chosen tuning stay in the notation and the player and are marked `?` in the tab. MIDI export carries a tempo map; MusicXML has ties across bar lines, dotted/triplet values, the estimated key and bass-clef octave transposition.
 7. **Notation:** key estimated from a duration-weighted pitch-class histogram (Krumhansl–Kessler profiles); notes spelled in that key (sharps in sharp keys and for the minor leading tone, flats otherwise).
 
 Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`), `eval/` (accuracy measurement), `tests/`.
@@ -177,6 +177,10 @@ Switching to *Vocals + Instrumental* and back keeps the result of each mode. In 
 
 After a result is shown, changing the threshold, grid, tuning or export options re-computes the tab in well under a second (no new separation); switching the engine re-runs only the pitch tracker.
 
+**Library.** Every extracted song is kept in a library in the sidebar (name, length, BPM, key, tuning). Clicking a song reopens it in a fraction of a second — no separation, no pitch tracking — with the settings you last used for it (tuning, threshold, grid, engine). Uploading the same recording again, even under another name, is recognised by its SHA-256 and is just as fast. The library lives in `~/Library/Application Support/BassLift/library` (Windows: `%APPDATA%\BassLift\library`, Linux: `~/.local/share/basslift/library`; `BASSLIFT_LIBRARY_DIR` overrides). Each song stores the original file, the bass and the backing track as FLAC and the analysis — roughly 40–80 MB for a 4-minute song (less with an MP3 original). The size limit (1–50 GB, default 3 GB) is set next to the library title; beyond it the least recently opened songs are removed. ✕ on a song (click twice) removes it.
+
+**Tunings.** The tab follows the chosen tuning. If some notes are below the lowest string, they are marked with a red `?` and the result bar suggests a tuning in which everything is playable (one click to switch). For tunings lowered as a whole (½ step, whole step, Drop C…), the notation follows published bass books: it is written as in standard tuning (or Drop D), so a note on the staff is the same place on the neck; a line above the score says e.g. *Tune down ½ step: E♭–A♭–D♭–G♭*, the key pill shows the sounding key with the written key in brackets, and MusicXML carries the transposition so notation programs play the right pitch. Other tunings (Drop D, low B, 5-string) are written at sounding pitch.
+
 Tunable parameters:
 
 | Setting | Default | Notes |
@@ -184,7 +188,7 @@ Tunable parameters:
 | Separation model | BS-RoFormer SW | `htdemucs` is ~6× faster but less accurate (note F1 0.59 vs 0.71 on BabySlakh); `htdemucs_ft` ~4× slower than htdemucs for +0.02 |
 | Transcription engine | CREPE | `pyin` is faster but much less accurate |
 | Detection threshold | 40 (out of 127) | Lower = more notes (incl. ghost notes), higher = only confident notes |
-| Tuning | E A D G | 4 strings; drop D, drop C, B-E-A-D etc. get the right octave |
+| Tuning | Standard (E A D G) | Presets: Drop D, ½ step down, whole step down, Drop C, low B (B E A D), tenor (A D G C), 5-string (B E A D G), 5-string high C (E A D G C); or type your own notes per string (D, Eb, F#; H and Polish es/is accepted). Remembered |
 | Quantization | Auto | 1/16, or 1/8T when the song clearly swings; also manual 1/8, 1/8T, 1/16, 1/16T |
 
 ### Vocals + Instrumental split
@@ -204,6 +208,11 @@ POST /api/jobs                        → start a job (multipart: file, kind=ext
 GET  /api/jobs/{job_id}               → {state: queued|running|done|error, stage, progress 0..1, result}
 POST /api/jobs/{job_id}/retranscribe  → new job with other settings (threshold, grid, tuning, engine,
                                         exports) — reuses separation and analysis, no Demucs re-run
+GET  /api/library                     → {entries: [{id, name, opened, size, settings, summary}], used, limit} (bytes)
+POST /api/library/{id}/open           → job from the library (same settings form as retranscribe) → {job_id}
+GET  /api/library/{id}/original       → the original recording (player)
+DELETE /api/library/{id}              → remove a song from the library
+POST /api/library/limit               → set the size limit (form: limit_gb)
 POST /extract                         → same as an extract job, answered when finished (blocking)
 POST /separate                        → same as a separate job, answered when finished (blocking)
 GET  /download/{file_id}              → fetch a cached stem WAV
@@ -211,7 +220,7 @@ GET  /bass/{file_id}                  → fetch isolated bass stem
 GET  /health                          → version info
 ```
 
-Jobs and their files are kept for 30 minutes after last use. One heavy job runs at a time (others wait as `queued`), which keeps memory use bounded. See `server.py` and `basslift/jobs.py` for parameters.
+Jobs and their files are kept for 30 minutes after last use; separation and analysis of extract jobs also go to the library, so the same recording is never separated twice. One heavy job runs at a time (others wait as `queued`), which keeps memory use bounded. See `server.py` and `basslift/jobs.py` for parameters.
 
 ## Limitations
 
@@ -221,6 +230,7 @@ Jobs and their files are kept for 30 minutes after last use. One heavy job runs 
 - Free-time playing (no steady pulse) will produce odd bar lines.
 - With htdemucs, some mixes get the bass assigned to other instruments; BassLift then falls back to the low band, which is less accurate. BS-RoFormer (default) did not show this on the test set.
 - The detection threshold is the most important knob. Start at 40 and adjust to taste.
+- CREPE's range starts at C1 (32.7 Hz), so the open low B (B0) of a 5-string or B-E-A-D tuning is out of its reach; notes from C1 up (fret 1 of the B string) are fine. `pyin` reaches B0 but is less accurate overall.
 - The key is an estimate from the bass line alone; modal or chromatic lines can get a neighbouring key signature (the notes themselves are still right).
 
 ## License

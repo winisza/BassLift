@@ -99,9 +99,36 @@ def test_tuning_offset_is_removed():
     ("DADG", [26, 33, 38, 43]),
     ("BEAD", [23, 28, 33, 38]),
     ("CGCF", [24, 31, 36, 41]),
+    ("ADGC", [33, 38, 43, 48]),       # tenorowy
+    ("BEADG", [23, 28, 33, 38, 43]),  # 5 strun
+    ("EADGC", [28, 33, 38, 43, 48]),  # 5 strun, wysokie C
 ])
 def test_tuning_octaves(names, expected):
     assert notation.tuning_to_midi(list(names)) == expected
+
+
+def test_tuning_note_names():
+    assert notation.tuning_to_midi(["Eb", "Ab", "Db", "Gb"]) == [27, 32, 37, 42]
+    assert [notation.note_display(n) for n in ["eb", "E♭", "fis", "Es", "H", "c#", "F♯"]] == \
+        ["Eb", "Eb", "F#", "Eb", "B", "C#", "F#"]
+    assert notation.parse_note("X") is None and notation.parse_note("Ebb") is None
+
+
+@pytest.mark.parametrize("names,base,transpose", [
+    ("E A D G", "standard", 0),
+    ("D A D G", "drop_d", 0),
+    ("Eb Ab Db Gb", "standard", 1),
+    ("D G C F", "standard", 2),
+    ("C G C F", "drop_d", 2),          # Drop C = Drop D o cały ton niżej
+    ("B E A D", None, 0),              # niskie B: nie „E o 2½ tonu niżej”
+    ("A D G C", None, 0),
+    ("B E A D G", "standard5", 0),
+    ("Bb Eb Ab Db Gb", "standard5", 1),
+])
+def test_tuning_info_detects_tune_down(names, base, transpose):
+    info = notation.tuning_info(names.split())
+    assert (info["base"], info["transpose"]) == (base, transpose)
+    assert info["names"] == names.split()
 
 
 def test_fingering_stays_in_position():
@@ -232,3 +259,44 @@ def test_musicxml_is_written_for_bass_with_key():
     assert root.find(".//key/fifths").text == "0"
     pitch = root.find(".//note/pitch")
     assert (pitch.find("step").text, pitch.find("octave").text) == ("E", "2")  # brzmi E1
+
+
+def test_tab_data_five_strings_and_notes_outside_the_tuning():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.2, 24), note(0.5, 0.7, 26), note(1.0, 1.2, 43)], g, "16")  # C1 D1 G2
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    # w standardzie C1 i D1 nie da się zagrać: zostają (nuty, odtwarzacz), w TAB bez progu na strunie E
+    assert [(n["string"], n["fret"], n["out"]) for n in d["notes"]] == [(3, None, "low"), (3, None, "low"), (0, 0, None)]
+    assert d["out_of_range"] == 2 and all("staff" in n for n in d["notes"])
+    d5 = notation.tab_data(q, g, ["B", "E", "A", "D", "G"], "16")
+    assert d5["strings"] == ["G", "D", "A", "E", "B"] and d5["out_of_range"] == 0
+    assert [(n["string"], n["fret"]) for n in d5["notes"]][:2] == [(4, 1), (4, 3)]
+    tab = notation.generate_tab(q, g, ["B", "E", "A", "D", "G"], "16").splitlines()
+    assert [line[:2] for line in tab[1:6]] == ["G ", "D ", "A ", "E ", "B "]
+    tab4 = notation.generate_tab(q, g, ["E", "A", "D", "G"], "16")
+    assert "E |?" in tab4 and "Poza zakresem stroju (?): 2" in tab4
+
+
+def test_tune_down_is_written_like_standard():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.2, 27), note(0.5, 0.7, 32)], g, "16")  # Eb1, Ab1 — puste struny
+    d = notation.tab_data(q, g, ["Eb", "Ab", "Db", "Gb"], "16")
+    std = notation.tab_data(rhythm.quantize([note(0.0, 0.2, 28), note(0.5, 0.7, 33)], g, "16"),
+                            g, ["E", "A", "D", "G"], "16")
+    # te same progi i ta sama pozycja na pięciolinii co E1, A1 w stroju standardowym
+    assert [(n["fret"], n["staff"]) for n in d["notes"]] == [(n["fret"], n["staff"]) for n in std["notes"]]
+    assert [n["pitch"] for n in d["notes"]] == [27, 32]  # odtwarzacz gra to, co brzmi
+    assert d["tuning"]["transpose"] == 1
+    root = ET.fromstring(notation.notes_to_musicxml(q, g, 1).split("\n", 2)[2])
+    assert root.find(".//transpose/chromatic").text == "-1"
+    pitch = root.find(".//note/pitch")
+    assert (pitch.find("step").text, pitch.find("alter"), pitch.find("octave").text) == ("E", None, "2")
+
+
+def test_concert_key_follows_the_recording():
+    g = make_grid(offset=0.0, n=80)
+    eb_minor = [27, 29, 30, 32, 34, 35, 37, 39, 27, 30, 34, 27]  # es-moll brzmiąco
+    q = rhythm.quantize([note(i * 0.5, i * 0.5 + 0.4, p) for i, p in enumerate(eb_minor)], g, "16")
+    d = notation.tab_data(q, g, ["Eb", "Ab", "Db", "Gb"], "16")
+    assert (d["key"]["fifths"], d["key"]["mode"]) == (1, "minor")             # zapis: e-moll
+    assert (d["concert_key"]["tonic"], d["concert_key"]["mode"]) == (3, "minor")  # brzmi: es/dis-moll

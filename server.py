@@ -17,12 +17,18 @@ from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from basslift import jobs
+from basslift.library import Library, default_dir
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s")
 log = logging.getLogger("basslift")
 
 app = FastAPI(title="BassLift", version="0.4.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(jobs.BadParams)
+def bad_params(_request, exc: jobs.BadParams):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 ROOT_DIR = Path(__file__).parent
 
@@ -102,7 +108,8 @@ class Presence:
 
 
 presence = Presence()
-jobs_store = jobs.JobStore(BASS_CACHE_DIR, busy=presence.job)
+library = Library(default_dir())
+jobs_store = jobs.JobStore(BASS_CACHE_DIR, busy=presence.job, library=library)
 
 
 # ────────────────────────────────────────────────
@@ -155,6 +162,7 @@ def _save_upload(file: UploadFile, tmpdir: Path) -> Path:
 
 def _submit(file: UploadFile, kind: str, params: Dict, wait: bool) -> jobs.Job:
     _cleanup_cache()
+    params["name"] = Path(file.filename or "audio").name
     with tempfile.TemporaryDirectory() as tmp:
         return jobs_store.submit(kind, _save_upload(file, Path(tmp)), params, wait=wait)
 
@@ -219,6 +227,68 @@ def retranscribe(
     params = jobs.extract_params(parent.params["demucs_model"], note_threshold, tuning,
                                  export_midi, export_bass, quantize, transcription_engine)
     return {"job_id": jobs_store.retranscribe(parent, params).id}
+
+
+# ────────────────────────────────────────────────
+# Biblioteka utworów — wyniki zapamiętane na dysku (basslift/library.py)
+# ────────────────────────────────────────────────
+AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".ogg": "audio/ogg",
+               ".m4a": "audio/mp4", ".aac": "audio/aac"}
+
+
+@app.get("/api/library")
+def library_list():
+    entries = library.entries()
+    return {"entries": entries, "used": sum(e["size"] for e in entries), "limit": library.limit_bytes()}
+
+
+@app.post("/api/library/limit")
+def library_limit(limit_gb: float = Form(...)):
+    if not 0.5 <= limit_gb <= 1000:
+        raise HTTPException(400, "Limit biblioteki: od 0,5 do 1000 GB")
+    library.set_limit(limit_gb)
+    return library_list()
+
+
+@app.post("/api/library/{entry_id}/open")
+def library_open(
+    entry_id: str,
+    note_threshold: int = Form(40),
+    tuning: str = Form("E,A,D,G"),
+    export_midi: str = Form("no"),
+    export_bass: str = Form("no"),
+    quantize: str = Form("auto"),
+    transcription_engine: str = Form("crepe"),
+):
+    _cleanup_cache()
+    params = jobs.extract_params(jobs.separation.DEFAULT_MODEL, note_threshold, tuning, export_midi,
+                                 export_bass, quantize, transcription_engine)
+    try:
+        return {"job_id": jobs_store.open_library(entry_id, params).id}
+    except KeyError:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+
+
+@app.get("/api/library/{entry_id}/original")
+def library_original(entry_id: str):
+    try:
+        path = library.original(entry_id)
+    except KeyError:
+        path = None
+    if path is None:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+    return FileResponse(path, media_type=AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
+
+
+@app.delete("/api/library/{entry_id}")
+def library_delete(entry_id: str):
+    try:
+        deleted = library.delete(entry_id)
+    except KeyError:
+        deleted = False
+    if not deleted:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+    return {"ok": True}
 
 
 # ────────────────────────────────────────────────

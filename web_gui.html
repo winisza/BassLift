@@ -249,8 +249,9 @@
     background-position: calc(100% - 0.95rem) 55%, calc(100% - 0.6rem) 55%; background-size: 0.35rem 0.35rem; background-repeat: no-repeat; padding-right: 1.6rem; }
   select:focus, input:focus { border-color: var(--accent); }
 
-  .tuning-row { display: flex; gap: 0.35rem; }
-  .tuning-row input { text-align: center; text-transform: uppercase; font-family: var(--mono); padding: 0; }
+  .tuning-row { grid-column: 2; display: flex; gap: 0.35rem; margin-top: -0.2rem; }
+  .tuning-row input { height: 1.9rem; text-align: center; font-family: var(--mono); padding: 0; }
+  .tuning-row input.bad { border-color: var(--red); }
 
   .slider {
     -webkit-appearance: none; appearance: none;
@@ -292,6 +293,36 @@
     white-space: nowrap;
   }
   .check-btn:hover, .action-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Biblioteka utworów: wypełnia wolne miejsce panelu, przewija się sama */
+  .library { display: flex; flex-direction: column; flex: 1 1 0; min-height: 9rem; }
+  .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .lib-usage { display: flex; align-items: center; gap: 0.25rem; letter-spacing: 0; text-transform: none; }
+  .lib-limit { width: auto; height: 1.5rem; padding: 0 1.2rem 0 0.35rem; font: 0.72rem var(--mono); color: var(--text3);
+    background-color: transparent; border-color: transparent; background-position: calc(100% - 0.65rem) 55%, calc(100% - 0.35rem) 55%; }
+  .lib-limit:hover { border-color: var(--border2); }
+  .lib-filter { height: 1.9rem; margin-bottom: 0.4rem; font-size: 0.85rem; }
+  .lib-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.15rem; margin: 0 -0.35rem; }
+  .lib-empty { font-size: 0.8rem; color: var(--text3); padding: 0 0.35rem; line-height: 1.4; }
+  .lib-item {
+    display: flex; align-items: center; gap: 0.4rem;
+    padding: 0.4rem 0.35rem 0.4rem 0.55rem;
+    border-radius: 5px; border-left: 2px solid transparent;
+    cursor: pointer;
+  }
+  .lib-item:hover, .lib-item:focus-visible { background: var(--bg3); outline: none; }
+  .lib-item.active { border-left-color: var(--accent); background: var(--bg3); }
+  .lib-main { flex: 1; min-width: 0; }
+  .lib-name { font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-item.active .lib-name { color: var(--accent); }
+  .lib-sub { font: 0.72rem var(--mono); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-del {
+    flex-shrink: 0; background: none; border: none; border-radius: 4px;
+    color: var(--text3); font-size: 0.8rem; padding: 0.15rem 0.3rem; opacity: 0;
+  }
+  .lib-item:hover .lib-del, .lib-del:focus-visible, .lib-del.confirm { opacity: 1; }
+  .lib-del:hover { color: var(--red); }
+  .lib-del.confirm { color: var(--red); font: 0.72rem var(--sans); border: 1px solid var(--red); }
 
   /* Uruchomienie i postęp */
   .run-area { display: flex; flex-direction: column; gap: 0.7rem; margin-top: auto; }
@@ -395,6 +426,9 @@
     white-space: nowrap;
   }
   .meta-pill.hi { border-color: var(--accent); color: var(--accent); }
+  .meta-pill.warn { border-color: var(--red); color: var(--red); }
+  button.meta-pill { cursor: pointer; }
+  button.meta-pill:hover { background: var(--bg2); }
   .action-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
   .menu-wrap { position: relative; }
   .menu {
@@ -491,6 +525,8 @@
   .t-bar-end { stroke: var(--text2); stroke-width: 3; }
   .t-knock { fill: var(--bg2); }
   .t-fret { fill: var(--text); font-family: var(--sans); font-weight: 600; }
+  .t-fret.t-out, .t-cont.t-out { fill: var(--red); }
+  .t-hdr { fill: var(--text2); font-family: var(--sans); font-style: italic; }
   .t-clef { fill: var(--text3); font-family: var(--sans); font-weight: 700; }
   .t-name { fill: var(--text3); font-family: var(--mono); }
   .t-num { fill: var(--text3); font-family: var(--mono); }
@@ -599,6 +635,8 @@
     .badge { display: none; }
     .sidebar { overflow: visible; border-right: none; border-bottom: 1px solid var(--border); }
     .run-area { margin-top: 0; }
+    .library { flex: none; }
+    .lib-list { max-height: 18rem; }
     .content { min-height: 60vh; }
     .tab-view { overflow: visible; }
     .transport { height: auto; flex-wrap: wrap; padding: 0.7rem 1rem; white-space: normal; }
@@ -680,12 +718,8 @@
         </div>
         <div class="form-row mode-bass-only">
           <span data-i18n="set_tuning">Strój</span>
-          <div class="tuning-row">
-            <input type="text" id="t1" value="E" title="1 (najgrubsza)" />
-            <input type="text" id="t2" value="A" />
-            <input type="text" id="t3" value="D" />
-            <input type="text" id="t4" value="G" />
-          </div>
+          <select id="tuningPreset" data-i18n-title="tuning_hint"></select>
+          <div class="tuning-row" id="tuningStrings"></div>
         </div>
         <label class="form-row mode-bass-only">
           <span data-i18n="set_quantize">Siatka</span>
@@ -714,6 +748,20 @@
           </select>
         </label>
       </div>
+    </section>
+
+    <section class="library mode-bass-only" id="librarySection">
+      <div class="section-label lib-head">
+        <span data-i18n="sec_library">Biblioteka</span>
+        <span class="lib-usage"><span id="libUsed"></span>
+          <select class="lib-limit" id="libLimit" data-i18n-title="lib_limit_title">
+            <option value="1">1 GB</option><option value="3">3 GB</option><option value="5">5 GB</option>
+            <option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option>
+          </select>
+        </span>
+      </div>
+      <input type="search" class="lib-filter" id="libFilter" data-i18n-placeholder="lib_filter" style="display:none" />
+      <div class="lib-list" id="libList"></div>
     </section>
 
     <section id="backendSection">
@@ -908,6 +956,24 @@ let loop = null;            // pętla odtwarzacza { a, b, on } — takty od 0
 let currentMode = 'bass';   // 'bass' | 'vocal'
 let jobMode = null;         // tryb, w którym uruchomiono trwające zadanie
 let resultFile = { bass: '', vocal: '' };  // nazwa pliku, z którego powstał wynik
+// Stroje basu: struny od najgrubszej. Etykiety w i18n (tuning_<id>)
+const TUNINGS = [
+  { id: 'std', notes: ['E', 'A', 'D', 'G'] },
+  { id: 'dropD', notes: ['D', 'A', 'D', 'G'] },
+  { id: 'eb', notes: ['Eb', 'Ab', 'Db', 'Gb'] },
+  { id: 'd', notes: ['D', 'G', 'C', 'F'] },
+  { id: 'dropC', notes: ['C', 'G', 'C', 'F'] },
+  { id: 'bead', notes: ['B', 'E', 'A', 'D'] },
+  { id: 'tenor', notes: ['A', 'D', 'G', 'C'] },
+  { id: 'std5', notes: ['B', 'E', 'A', 'D', 'G'] },
+  { id: 'high5', notes: ['E', 'A', 'D', 'G', 'C'] },
+];
+const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const STD_OPEN = { 4: [28, 33, 38, 43], 5: [23, 28, 33, 38, 43] };  // jak notation.STANDARD_OPEN
+const MAX_FRET = 20;
+let tuningNotes = ['E', 'A', 'D', 'G'];
+let lastTabResult = null;  // ostatni wynik basu: pigułki odświeżane po zmianie języka
+let library = { entries: [], used: 0, limit: 0, loaded: false };  // /api/library
 let currentLang = 'pl';
 // GUI serwowane przez backend (run.py) — adres jest znany, nie trzeba nic konfigurować
 const SERVED_BY_BACKEND = location.protocol === 'http:' || location.protocol === 'https:';
@@ -943,6 +1009,31 @@ const I18N = {
     set_threshold_low: '← więcej nut',
     set_threshold_high: 'tylko pewne →',
     set_tuning: 'Strój',
+    tuning_std: 'Standard', tuning_dropD: 'Drop D', tuning_eb: '½ tonu niżej', tuning_d: 'Cały ton niżej',
+    tuning_dropC: 'Drop C', tuning_bead: 'Niskie B', tuning_tenor: 'Tenorowy',
+    tuning_std5: '5 strun', tuning_high5: '5 strun, wysokie C', tuning_custom: 'Własny',
+    tuning_4: '4 struny', tuning_5: '5 strun',
+    tuning_hint: 'Strój basu: tabulatura pokazuje progi dla tego stroju. W strojach obniżonych w całości (½ tonu, cały ton, Drop C) nuty są zapisane jak w stroju standardowym lub Drop D — tak jak w śpiewnikach basowych.',
+    tuning_string: 'Struna {n}: nuta, np. D, Eb, F#',
+    hdr_tuning: 'Strój: {x}',
+    hdr_down: 'Strój obniżony o {i}: {x}',
+    hdr_down_dropd: 'Drop D obniżony o {i}: {x}',
+    hdr_written_std: ' · nuty jak w stroju standardowym',
+    hdr_written_dropd: ' · nuty jak w Drop D',
+    down_1: '½ tonu', down_2: 'cały ton', down_3: '1½ tonu', down_4: '2 tony',
+    meta_written: 'zapis: ',
+    sec_library: 'Biblioteka',
+    lib_empty: 'Tu pojawią się przetworzone utwory. Ponownie otwierają się od razu, bez separacji.',
+    lib_filter: 'Szukaj…',
+    lib_delete: 'Usuń z biblioteki',
+    lib_confirm: 'Usunąć?',
+    lib_limit_title: 'Limit miejsca na dysku. Po jego przekroczeniu znikają utwory otwierane najdawniej.',
+    lib_used: '{x} z',
+    lib_open: 'Otwórz z ostatnimi ustawieniami',
+    step_library: 'z biblioteki',
+    meta_out_range: 'Poza zakresem stroju: {n}',
+    meta_try: 'spróbuj {x}',
+    out_title: '{x} — poza zakresem stroju',
     set_export_midi: 'MIDI',
     set_export_bass: 'Izolowany bas (WAV)',
     set_quantize: 'Siatka',
@@ -1071,6 +1162,31 @@ const I18N = {
     set_threshold_low: '← more notes',
     set_threshold_high: 'confident only →',
     set_tuning: 'Tuning',
+    tuning_std: 'Standard', tuning_dropD: 'Drop D', tuning_eb: 'Half step down', tuning_d: 'Whole step down',
+    tuning_dropC: 'Drop C', tuning_bead: 'Low B', tuning_tenor: 'Tenor',
+    tuning_std5: '5-string', tuning_high5: '5-string, high C', tuning_custom: 'Custom',
+    tuning_4: '4 strings', tuning_5: '5 strings',
+    tuning_hint: 'Bass tuning: the tab shows frets for this tuning. In tunings lowered as a whole (½ step, whole step, Drop C) notation is written as in standard or Drop D tuning, like in published bass books.',
+    tuning_string: 'String {n}: note, e.g. D, Eb, F#',
+    hdr_tuning: 'Tuning: {x}',
+    hdr_down: 'Tune down {i}: {x}',
+    hdr_down_dropd: 'Drop D tuning, down {i}: {x}',
+    hdr_written_std: ' · written as in standard tuning',
+    hdr_written_dropd: ' · written as in Drop D',
+    down_1: '½ step', down_2: '1 step', down_3: '1½ steps', down_4: '2 steps',
+    meta_written: 'written: ',
+    sec_library: 'Library',
+    lib_empty: 'Processed songs appear here. They reopen instantly, without separation.',
+    lib_filter: 'Search…',
+    lib_delete: 'Remove from library',
+    lib_confirm: 'Remove?',
+    lib_limit_title: 'Disk space limit. Beyond it, the least recently opened songs are removed.',
+    lib_used: '{x} of',
+    lib_open: 'Open with its last settings',
+    step_library: 'from library',
+    meta_out_range: 'Outside the tuning: {n}',
+    meta_try: 'try {x}',
+    out_title: '{x} — outside the tuning',
     set_export_midi: 'MIDI',
     set_export_bass: 'Isolated bass (WAV)',
     set_quantize: 'Grid',
@@ -1183,6 +1299,9 @@ function applyLang() {
   document.querySelectorAll('[data-i18n-title]').forEach(el => {
     el.title = t(el.dataset.i18nTitle);
   });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
   document.documentElement.lang = currentLang;
   // Update run button label depending on mode
   $('runBtn').textContent = t(currentMode === 'bass' ? 'btn_run_bass' : 'btn_run_vocal');
@@ -1192,8 +1311,12 @@ function applyLang() {
     metroBtn.textContent = t('metro_stop');
   }
   $('runHint').textContent = RUN_KEYS;
+  renderTuning();
   updateLoopUi();
   updateEmptyState();
+  renderTabPills();
+  renderLibrary();
+  if (tabDataView) renderTabView();
 }
 
 document.querySelectorAll('.lang-btn').forEach(btn => {
@@ -1328,6 +1451,7 @@ async function checkBackend() {
       $('statusDot').className = 'status-dot ok';
       $('statusText').textContent = t('status_ok') + ' · ' + (d.version || 'v1');
       backendOk = true;
+      loadLibrary();
     } else { throw new Error(); }
   } catch {
     $('statusDot').className = 'status-dot err';
@@ -1427,7 +1551,7 @@ function setProgress(pct) {
 }
 
 // Etap zadania na serwerze -> krok na liście
-const STAGE_STEP = { queued: 'sep', download: 'sep', separation: 'sep', saving: 'sep',
+const STAGE_STEP = { queued: 'sep', download: 'sep', separation: 'sep', saving: 'sep', library: 'sep',
                      beats: 'midi', pitch: 'midi', notation: 'tab' };
 const STEP_ORDER = ['sep', 'midi', 'tab'];
 
@@ -1439,6 +1563,7 @@ function showJobProgress(job, alreadyDone = []) {
   const silent = job.stage === 'pitch' && $('transcriptionEngine').value === 'pyin';
   const note = job.state === 'queued' ? t('step_queued')
     : job.stage === 'download' ? t('step_download')
+    : job.stage === 'library' ? t('step_library')
     : silent ? '' : Math.round(job.progress * 100) + '%';
   renderSteps(step, done, null, note);
   setProgress(Math.max(2, job.progress * 100));
@@ -1477,7 +1602,7 @@ async function pollJob(url, jobId, alreadyDone = []) {
 function settingsForm() {
   const fd = new FormData();
   fd.append('note_threshold', $('noteThreshold').value);
-  fd.append('tuning', [$('t1'), $('t2'), $('t3'), $('t4')].map(i => i.value.toUpperCase()).join(','));
+  fd.append('tuning', tuningNotes.join(','));
   fd.append('export_midi', $('exportMidi').checked ? 'yes' : 'no');
   fd.append('export_bass', $('exportBass').checked ? 'yes' : 'no');
   fd.append('quantize', $('quantizeMode').value);
@@ -1486,19 +1611,28 @@ function settingsForm() {
 }
 
 // Run
-$('runBtn').addEventListener('click', async () => {
+// Zadanie z paskiem postępu: nowy wynik zastępuje tylko wynik bieżącego trybu
+async function withJob(run) {
   showError('');
   stopAllAudio();
-  // nowy wynik zastępuje tylko wynik bieżącego trybu
   resultBox().classList.remove('show');
   $('progressArea').classList.add('show');
   $('runBtn').disabled = true;
   jobRunning = true;
   jobMode = currentMode;
   updateEmptyState();
+  try {
+    await run($('backendUrl').value.trim());
+  } finally {
+    jobRunning = false;
+    jobMode = null;
+    updateEmptyState();
+    $('runBtn').disabled = false;
+    checkRunnable();
+  }
+}
 
-  const url = $('backendUrl').value.trim();
-
+$('runBtn').addEventListener('click', () => withJob(async url => {
   if (currentMode === 'vocal') {
     await runVocalSplit(url);
   } else {
@@ -1507,13 +1641,7 @@ $('runBtn').addEventListener('click', async () => {
     musicxmlBlob = null;
     await runBassExtract(url);
   }
-
-  jobRunning = false;
-  jobMode = null;
-  updateEmptyState();
-  $('runBtn').disabled = false;
-  checkRunnable();
-});
+}));
 
 async function runBassExtract(url) {
   const fd = settingsForm();
@@ -1535,6 +1663,7 @@ async function runBassExtract(url) {
     resultFile.bass = fileName;
     playerNewSong(data, mixUrl);
     showTab(data);
+    loadLibrary();
   } catch (e) {
     URL.revokeObjectURL(mixUrl);
     renderSteps(null, [], 'sep');
@@ -1589,6 +1718,7 @@ async function runRetranscribe() {
     await finishProgress(['sep', 'midi', 'tab'], 0);
     lastJobId = data.job_id;
     showTab(data);
+    loadLibrary();
   } catch (e) {
     $('progressArea').classList.remove('show');
     if (e.status === 404) lastJobId = null;
@@ -1600,16 +1730,244 @@ async function runRetranscribe() {
   if (retranscribePending) { retranscribePending = false; runRetranscribe(); }
 }
 
-['noteThreshold', 'quantizeMode', 't1', 't2', 't3', 't4', 'transcriptionEngine', 'exportMidi', 'exportBass']
+['noteThreshold', 'quantizeMode', 'transcriptionEngine', 'exportMidi', 'exportBass']
   .forEach(id => $(id).addEventListener('change', scheduleRetranscribe));
+
+// ── Strój ───────────────────────────────────────
+// „eb”, „E♭”, „fis”, „H” -> „Eb”, „F#”, „B”; null, gdy to nie nuta (jak notation.parse_note)
+function normNote(s) {
+  let v = String(s).trim().replace(/♭/g, 'b').replace(/♯/g, '#').toUpperCase();
+  if (v[0] === 'H') v = 'B' + v.slice(1);
+  if (!v || !Object.hasOwn(NOTE_PC, v[0])) return null;
+  const alter = { '': '', '#': '#', 'B': 'b', 'IS': '#', 'ES': 'b', 'S': 'b' }[v.slice(1)];
+  return alter === undefined ? null : v[0] + alter;
+}
+function fmtNote(n) { return n.replace('b', '♭').replace('#', '♯'); }
+function pitchName(p) {
+  return ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][p % 12] + (Math.floor(p / 12) - 1);
+}
+// MIDI pustych strun: oktawa najbliższa standardowi (jak notation.tuning_to_midi)
+function tuningMidi(notes) {
+  const ref = STD_OPEN[notes.length] || STD_OPEN[4];
+  return notes.map((n, i) => {
+    const pc = (NOTE_PC[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? -1 : 0) + 12) % 12;
+    let best = pc;
+    for (let o = 1; o < 6; o++) if (Math.abs(12 * o + pc - ref[i]) < Math.abs(best - ref[i])) best = 12 * o + pc;
+    return best;
+  });
+}
+function tuningPreset(notes) {
+  return TUNINGS.find(p => p.notes.length === notes.length && p.notes.every((n, i) => n === notes[i]));
+}
+function tuningLabel(notes) {
+  const p = tuningPreset(notes);
+  return p ? t('tuning_' + p.id) : notes.map(fmtNote).join('-');
+}
+
+function renderTuning() {
+  const sel = $('tuningPreset'), cur = tuningPreset(tuningNotes);
+  const opt = (value, text) => `<option value="${value}">${text}</option>`;
+  const group = n => `<optgroup label="${t('tuning_' + n)}">` + TUNINGS.filter(p => p.notes.length === n)
+    .map(p => opt(p.id, `${t('tuning_' + p.id)} (${p.notes.map(fmtNote).join(' ')})`)).join('') + '</optgroup>';
+  sel.innerHTML = group(4) + group(5) +
+    opt('custom', t('tuning_custom') + (cur ? '…' : ` (${tuningNotes.map(fmtNote).join(' ')})`));
+  sel.value = cur ? cur.id : 'custom';
+  const box = $('tuningStrings');
+  if (box.children.length !== tuningNotes.length) {
+    box.innerHTML = tuningNotes.map(() => '<input type="text" maxlength="3" spellcheck="false" autocomplete="off" />').join('');
+  }
+  [...box.children].forEach((inp, i) => {
+    inp.value = fmtNote(tuningNotes[i]);
+    inp.classList.remove('bad');
+    inp.title = t('tuning_string').replace('{n}', tuningNotes.length - i);  // 1 = najcieńsza
+  });
+}
+
+function setTuning(notes) {
+  tuningNotes = notes;
+  try { localStorage.setItem('basslift_tuning', notes.join(',')); } catch {}
+  renderTuning();
+  scheduleRetranscribe();
+}
+
+$('tuningPreset').addEventListener('change', e => {
+  const p = TUNINGS.find(x => x.id === e.target.value);
+  if (p) { setTuning([...p.notes]); return; }
+  renderTuning();  // „Własny”: zostają obecne nuty, do edycji w polach
+  $('tuningStrings').firstElementChild?.focus();
+});
+$('tuningStrings').addEventListener('change', e => {
+  const i = [...$('tuningStrings').children].indexOf(e.target), n = normNote(e.target.value);
+  if (i < 0) return;
+  if (!n) { e.target.classList.add('bad'); return; }  // zostaje poprzedni strój, pole na czerwono
+  const notes = [...tuningNotes];
+  notes[i] = n;
+  setTuning(notes);
+});
+$('tuningStrings').addEventListener('input', e => e.target.classList.remove('bad'));
+
+// ── Biblioteka utworów ──────────────────────────
+// Lista z /api/library; kliknięcie otwiera utwór z jego ostatnimi ustawieniami (strój, próg,
+// siatka, silnik) — stemy i analizy są na dysku, więc wynik jest po ułamku sekundy
+async function loadLibrary() {
+  try {
+    const url = $('backendUrl').value.trim();
+    library = { ...(await apiJson(await fetch(url + '/api/library'))), loaded: true };
+  } catch { return; }  // starszy serwer bez biblioteki: sekcja zostaje pusta
+  renderLibrary();
+}
+
+function fmtSize(b) {
+  return b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + ' GB' : (b ? Math.max(1, Math.round(b / 1024 ** 2)) : 0) + ' MB';
+}
+function fmtDuration(sec) {
+  const s = Math.round(sec || 0);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function foldText(s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+
+function renderLibrary() {
+  const box = $('libList');
+  if (!box) return;
+  const active = lastTabResult?.library_id;
+  const q = foldText($('libFilter').value.trim());
+  $('libFilter').style.display = library.entries.length > 6 ? '' : 'none';
+  $('libUsed').textContent = library.loaded ? t('lib_used').replace('{x}', fmtSize(library.used)) : '';
+  const gb = library.limit / 1024 ** 3, sel = $('libLimit');
+  if (gb && ![...sel.options].some(o => +o.value === gb)) sel.add(new Option(`${+gb.toFixed(1)} GB`, String(gb)));
+  sel.value = String(gb || 3);
+  box.innerHTML = '';
+  const shown = library.entries.filter(e => !q || foldText(e.name || '').includes(q));
+  if (!library.entries.length) {
+    box.innerHTML = `<div class="lib-empty">${t('lib_empty')}</div>`;
+    return;
+  }
+  shown.forEach(e => {
+    const sm = e.summary || {}, st = e.settings || {};
+    const tuning = (st.tuning || []).map(n => normNote(n) || n);
+    const sub = [fmtDuration(sm.duration), sm.bpm ? Math.round(sm.bpm) + ' BPM' : '',
+                 sm.key && sm.notes >= 8 ? keyName(sm.key) : '',
+                 tuning.length && tuningPreset(tuning)?.id !== 'std' ? tuningLabel(tuning) : ''].filter(Boolean);
+    const item = document.createElement('div');
+    item.className = 'lib-item' + (e.id === active ? ' active' : '');
+    item.tabIndex = 0;
+    item.title = `${e.name}\n${t('lib_open')} · ${new Date((e.opened || 0) * 1000).toLocaleString(currentLang)} · ${fmtSize(e.size)}`;
+    item.innerHTML = '<div class="lib-main"><div class="lib-name"></div><div class="lib-sub"></div></div><button class="lib-del">✕</button>';
+    item.querySelector('.lib-name').textContent = (e.name || '').replace(/\.[^.]+$/, '');
+    item.querySelector('.lib-sub').textContent = sub.join(' · ');
+    const del = item.querySelector('.lib-del');
+    del.title = t('lib_delete');
+    del.addEventListener('click', ev => { ev.stopPropagation(); deleteFromLibrary(e, del); });
+    item.addEventListener('click', () => openFromLibrary(e));
+    item.addEventListener('keydown', ev => { if (ev.key === 'Enter') openFromLibrary(e); });
+    box.appendChild(item);
+  });
+}
+
+// Pierwsze kliknięcie ✕ pyta („Usunąć?”), drugie usuwa; odejście myszą anuluje
+async function deleteFromLibrary(entry, btn) {
+  if (!btn.classList.contains('confirm')) {
+    btn.classList.add('confirm');
+    btn.textContent = t('lib_confirm');
+    btn.closest('.lib-item').addEventListener('mouseleave', () => renderLibrary(), { once: true });
+    return;
+  }
+  try {
+    await apiJson(await fetch($('backendUrl').value.trim() + '/api/library/' + entry.id, { method: 'DELETE' }));
+  } catch (e) {
+    if (e.status !== 404) showError(t('err_prefix') + e.message);
+  }
+  loadLibrary();
+}
+
+// Ustawienia, przy których utwór był ostatnio oglądany, wracają do panelu
+function applySongSettings(st) {
+  if (!st) return;
+  if (st.slider != null) { $('noteThreshold').value = st.slider; $('thresholdVal').textContent = st.slider; }
+  if (st.quantize) $('quantizeMode').value = st.quantize;
+  if (st.engine && [...$('transcriptionEngine').options].some(o => o.value === st.engine)) $('transcriptionEngine').value = st.engine;
+  const notes = (st.tuning || []).map(normNote);
+  if ((notes.length === 4 || notes.length === 5) && notes.every(Boolean)) {
+    tuningNotes = notes;
+    try { localStorage.setItem('basslift_tuning', notes.join(',')); } catch {}
+    renderTuning();
+  }
+}
+
+function openFromLibrary(entry) {
+  if (jobRunning || retranscribeRunning) return;
+  if (currentMode !== 'bass') return;
+  clearTimeout(retranscribeTimer);
+  applySongSettings(entry.settings);
+  return withJob(async url => {
+    tabData = null;
+    midiBlob = null;
+    musicxmlBlob = null;
+    renderSteps('sep', [], null, t('step_library'));
+    setProgress(2);
+    try {
+      const res = await fetch(url + '/api/library/' + entry.id + '/open', { method: 'POST', body: settingsForm() });
+      const { job_id } = await apiJson(res);
+      const data = await pollJob(url, job_id);
+      await finishProgress(['sep', 'midi', 'tab'], 0);
+      lastJobId = data.job_id;
+      resultFile.bass = data.name || entry.name;
+      playerNewSong(data, data.audio?.mix ? url + data.audio.mix : null);
+      showTab(data);
+    } catch (e) {
+      renderSteps(null, [], 'sep');
+      showError(t('err_prefix') + e.message);
+    }
+    loadLibrary();
+  });
+}
+
+$('libFilter').addEventListener('input', renderLibrary);
+$('libLimit').addEventListener('change', async e => {
+  const fd = new FormData();
+  fd.append('limit_gb', e.target.value);
+  try {
+    library = { ...(await apiJson(await fetch($('backendUrl').value.trim() + '/api/library/limit', { method: 'POST', body: fd }))), loaded: true };
+  } catch (err) { showError(t('err_prefix') + err.message); }
+  renderLibrary();
+});
+
+// Nuty poza zakresem stroju: strój, w którym da się zagrać wszystkie. Najpierw ta sama liczba
+// strun, najpierw strój, którego najniższa pusta struna to najniższa nuta utworu
+function suggestTuning(d) {
+  const ps = d.notes.map(n => n.pitch), lo = Math.min(...ps), hi = Math.max(...ps);
+  const fits = TUNINGS.filter(p => {
+    const m = tuningMidi(p.notes);
+    return Math.min(...m) <= lo && Math.max(...m) + MAX_FRET >= hi;
+  });
+  const same = fits.filter(p => p.notes.length === d.strings.length), pool = same.length ? same : fits;
+  return pool.find(p => Math.min(...tuningMidi(p.notes)) === lo) || pool[0] || null;
+}
+
+// Napis nad zapisem dla stroju innego niż standardowy (jak w śpiewnikach)
+function tuningHeader(info, written) {
+  if (!info || (['standard', 'standard5'].includes(info.base) && !info.transpose)) return '';
+  const names = info.names.map(fmtNote).join('–');
+  if (!info.transpose) return t('hdr_tuning').replace('{x}', names);
+  const dropd = info.base === 'drop_d';
+  return t(dropd ? 'hdr_down_dropd' : 'hdr_down').replace('{i}', t('down_' + info.transpose)).replace('{x}', names) +
+         (written ? t(dropd ? 'hdr_written_dropd' : 'hdr_written_std') : '');
+}
+
+try {
+  const saved = (localStorage.getItem('basslift_tuning') || '').split(',').map(normNote);
+  if ((saved.length === 4 || saved.length === 5) && saved.every(Boolean)) tuningNotes = saved;
+} catch {}
+renderTuning();
 
 function setPills(box, pills) {
   box.innerHTML = '';
   pills.forEach(p => {
-    const span = document.createElement('span');
-    span.className = 'meta-pill' + (p.hi ? ' hi' : '');
-    span.textContent = p.label;
-    box.appendChild(span);
+    const el = document.createElement(p.onClick ? 'button' : 'span');
+    el.className = 'meta-pill' + (p.hi ? ' hi' : '') + (p.warn ? ' warn' : '');
+    el.textContent = p.label;
+    if (p.onClick) el.addEventListener('click', p.onClick);
+    box.appendChild(el);
   });
 }
 
@@ -1654,19 +2012,55 @@ function showError(msg) {
 }
 
 function showTab(data) {
+  lastTabResult = data;
+  renderTabPills();
+
+  // Render tab
+  tabData = data.tab;
+  tabDataView = data.tab_data || null;
+  $('tabOutput').classList.add('show');
+  updateEmptyState();
+  renderTabView();
+  playerResync();
+
+  midiBlob = null;
+  $('downloadMidiBtn').style.display = 'none';
+  if (data.midi_b64) {
+    const bytes = atob(data.midi_b64);
+    const arr = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+    midiBlob = new Blob([arr], { type: 'audio/midi' });
+    $('downloadMidiBtn').style.display = '';
+  }
+  showTabDownloads(data);
+}
+
+function renderTabPills() {
+  const data = lastTabResult;
+  if (!data) return;
   const pills = [
     { label: '♪ ' + resultFile.bass },
     { label: t('meta_bpm') + Math.round(data.bpm || 0), hi: true },
     { label: t('meta_notes') + (data.note_count || '?') },
     { label: t('meta_dur') + (data.duration || '?') + 's' },
-    { label: t('meta_tuning') + (data.tuning || 'EADG') },
+    { label: t('meta_tuning') + tuningLabel((data.tuning || 'E,A,D,G').split(',').map(n => normNote(n) || n)) },
     { label: t('meta_grid') + (data.grid || $('quantizeMode').selectedOptions[0]?.text || '1/16') },
   ];
   if (data.time_sig) {
     pills.push({ label: t('meta_timesig') + data.time_sig + '/4' });
   }
-  if (data.tab_data?.key && data.tab_data.notes.length >= 8) {
-    pills.push({ label: t('meta_key') + keyName(data.tab_data.key) });
+  const td = data.tab_data;
+  if (td?.key && td.notes.length >= 8) {
+    // strój obniżony: tonacja brzmiąca, a w nawiasie tonacja zapisu
+    const shifted = td.tuning?.transpose && td.concert_key;
+    pills.push({ label: t('meta_key') + keyName(shifted ? td.concert_key : td.key) +
+                        (shifted ? ` (${t('meta_written')}${keyName(td.key)})` : '') });
+  }
+  if (td?.out_of_range) {
+    const sug = suggestTuning(td);
+    pills.push({ label: t('meta_out_range').replace('{n}', td.out_of_range) +
+                        (sug ? ' · ' + t('meta_try').replace('{x}', t('tuning_' + sug.id)) : ''),
+                 warn: true, onClick: sug ? () => setTuning([...sug.notes]) : null });
   }
   if (Math.abs(data.tuning_cents || 0) >= 10) {
     const c = Math.round(data.tuning_cents);
@@ -1679,26 +2073,9 @@ function showTab(data) {
     pills.push({ label: t('meta_sep_fallback') });
   }
   setPills($('tabMeta'), pills);
+}
 
-  // Render tab
-  tabData = data.tab;
-  tabDataView = data.tab_data || null;
-  $('tabOutput').classList.add('show');
-  updateEmptyState();
-  renderTabView();
-  playerResync();
-
-  tabData = data.tab;
-  midiBlob = null;
-  $('downloadMidiBtn').style.display = 'none';
-  if (data.midi_b64) {
-    const bytes = atob(data.midi_b64);
-    const arr = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-    midiBlob = new Blob([arr], { type: 'audio/midi' });
-    $('downloadMidiBtn').style.display = '';
-  }
-
+function showTabDownloads(data) {
   musicxmlBlob = null;
   $('downloadMusicXmlBtn').style.display = 'none';
   if (data.musicxml_b64) {
@@ -1918,7 +2295,7 @@ function scoreSvg(d, width, view) {
   const push = (m, bar, it) => (m.get(bar) || m.set(bar, []).get(bar)).push(it);
   d.notes.forEach((n, i) => {
     push(tabBy, n.bar, { ...n, note: true, i });
-    (n.tail || []).forEach(t => push(tabBy, t.bar, { ...t, pos: 0, note: true, cont: true, fret: n.fret, string: n.string, i }));
+    (n.tail || []).forEach(t => push(tabBy, t.bar, { ...t, pos: 0, note: true, cont: true, fret: n.fret, string: n.string, pitch: n.pitch, i }));
     if (withStaff) n.pieces.forEach((p, k) => push(staffBy, p.bar, { ...p, note: true, i, k, last: k === n.pieces.length - 1,
                                                                     step: n.staff.step, acc: k ? null : n.staff.acc }));
   });
@@ -2109,20 +2486,24 @@ function scoreSvg(d, width, view) {
       out.push(`<line class="t-line" x1="${f(staffX)}" y1="${y}" x2="${f(xEnd)}" y2="${y}"/>`,
                `<text class="t-name" x="${f(rem * 0.55)}" y="${y}" font-size="${f(rem * 0.72)}" text-anchor="middle" dominant-baseline="central">${esc(d.strings[s])}</text>`);
     }
+    // TAB i metrum w rozmiarze jak dla 4 strun, wyśrodkowane (5 strun: nie rosną)
+    const ch3 = Math.min(tabH, S * 3), yc = y0 + tabH / 2;
     ['T', 'A', 'B'].forEach((ch, i) => out.push(
-      `<text class="t-clef" x="${f(clefX)}" y="${f(y0 + tabH * (i + 0.5) / 3)}" font-size="${f(tabH / 3)}" text-anchor="middle" dominant-baseline="central">${ch}</text>`));
-    if (si === 0) timeSig(tsX, y0 + tabH * 0.25, y0 + tabH * 0.75, tabH * 0.52);
+      `<text class="t-clef" x="${f(clefX)}" y="${f(yc + ch3 * (i - 1) / 3)}" font-size="${f(ch3 / 3)}" text-anchor="middle" dominant-baseline="central">${ch}</text>`));
+    if (si === 0) timeSig(tsX, yc - ch3 * 0.25, yc + ch3 * 0.25, ch3 * 0.52);
     out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(yEnd)}"/>`);
     geos.forEach(g => {
       barLine(g, y0, yEnd);
       const items = tabBy.get(g.bar) || [], xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
       for (const n of items) {
         if (!n.note) continue;
-        // nuta trzymana z poprzedniego taktu: próg w nawiasie
-        const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = n.cont ? `(${n.fret})` : String(n.fret);
+        // nuta trzymana z poprzedniego taktu: próg w nawiasie; poza zakresem stroju: „?” na skrajnej strunie
+        const unk = n.fret == null, fr = unk ? '?' : n.fret;
+        const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = n.cont ? `(${fr})` : String(fr);
         const size = n.cont ? fretSize * 0.8 : fretSize, kw = size * 0.62 * txt.length + rem * 0.3;
+        const tip = unk ? `<title>${esc(t('out_title').replace('{x}', pitchName(n.pitch)))}</title>` : '';
         out.push(`<rect class="t-knock" x="${f(x - kw / 2)}" y="${f(y - S * 0.42)}" width="${f(kw)}" height="${f(S * 0.84)}"/>`,
-                 `<text class="${n.cont ? 't-cont' : 't-fret'}" data-n="${n.i}" x="${x}" y="${y}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${txt}</text>`);
+                 `<text class="${n.cont ? 't-cont' : 't-fret'}${unk ? ' t-out' : ''}" data-n="${n.i}" x="${x}" y="${y}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${txt}${tip}</text>`);
       }
       if (tabRhythm) out.push(...rhythmMarks(items, xOf, yEnd + rem * 0.75, rem * 2.0, rem, f));
     });
@@ -2130,6 +2511,11 @@ function scoreSvg(d, width, view) {
 
   const layout = { bars: [], systems: [], beatsPerBar: bpb, sub, rem };
   let y = 0;
+  const hdr = tuningHeader(d.tuning, withStaff);
+  if (hdr) {
+    out.push(`<text class="t-hdr" x="${f(staffX)}" y="${f(rem * 0.95)}" font-size="${f(rem * 0.8)}">${esc(hdr)}</text>`);
+    y = rem * 1.5;
+  }
   systems.forEach((sys, si) => {
     const sysTop = y, xEnd = sys.lx + sys.count * sys.w, scale = sys.w / barW;
     const geos = Array.from({ length: sys.count }, (_, k) => (
@@ -2281,7 +2667,7 @@ function playerNewSong(data, mixUrl) {
   document.querySelectorAll('#trackSwitch button').forEach(b => { b.disabled = !playerTracks[b.dataset.track]; });
   loop = null;
   player.removeAttribute('data-src');
-  loadTrack(playerTracks[playerTrack] ? playerTrack : 'mix', 0);
+  loadTrack(playerTracks[playerTrack] ? playerTrack : playerTracks.mix ? 'mix' : 'backing', 0);
 }
 
 function loadTrack(name, at) {
