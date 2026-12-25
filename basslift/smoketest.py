@@ -70,11 +70,73 @@ def run(window, out: Path, save_dir: Path):
         report["pills"] = js("[...document.querySelectorAll('#tabMeta .meta-pill')].map(p => p.textContent)")
         tab = js("tabData") or ""
         report["tab_first_lines"] = tab.splitlines()[:6]
+        # tabulatura graficzna: numer progu dla każdej nuty, łamanie wierszy przy zmianie okna
+        report["svg_frets"] = js("document.querySelectorAll('#tabView .t-fret').length")
+        report["tab_notes"] = js("tabDataView ? tabDataView.notes.length : 0")
+        systems = lambda: js("document.querySelectorAll('#tabView .t-num').length")
+        wide = systems()
+        window.resize(960, 700)
+        time.sleep(1.0)
+        report["systems_wide_narrow"] = [wide, systems()]
+        report["page_scrolls"] = js("document.documentElement.scrollHeight > innerHeight")
+        window.resize(1280, 820)
+        time.sleep(0.5)
+
+        # zapis nutowy: główka dla każdej części nuty (łuki), potem z powrotem TAB
+        report["staff_heads_pieces"] = js("""(() => { setScoreView('staff');
+          const r = [document.querySelectorAll('#tabView .s-head').length,
+                     tabDataView.notes.reduce((a, n) => a + n.pieces.length, 0)];
+          setScoreView('tab'); return r; })()""")
+        # przełączenie na „Wokal + Instrumental” i z powrotem nie kasuje transkrypcji
+        js("document.querySelector('.mode-tab[data-mode=\"vocal\"]').click()")
+        time.sleep(0.3)
+        js("document.querySelector('.mode-tab[data-mode=\"bass\"]').click()")
+        time.sleep(0.5)
+        report["result_kept_after_mode_switch"] = js(
+            "document.getElementById('tabOutput').classList.contains('show') && document.querySelectorAll('#tabView .t-fret').length")
+        # odtwarzacz: ścieżki, przewinięcie z kursorem, odtwarzanie (wyciszone)
+        report["player_tracks"] = js("Object.keys(playerTracks)")
+        js("seekTo(beatToTime(4))")
+        time.sleep(1.0)
+        report["player_seek_ok"] = js("Math.abs(player.currentTime - beatToTime(4)) < 0.05")
+        js("player.muted = true; player.play()")
+        time.sleep(1.5)
+        report["player_played"] = js("player.currentTime > beatToTime(4) + 0.5")
+        js("player.pause(); player.muted = false")
+
+        # strój z listy: 5 strun przelicza TAB (bez nowej separacji), potem powrót do stroju sprzed testu
+        def wait_strings(notes):
+            want = json.dumps(",".join(notes))
+            for _ in range(75):
+                time.sleep(0.2)
+                if js(f"!retranscribeRunning && tabDataView.strings.slice().reverse().join(',') === {want}"):
+                    return True
+            return False
+        tuning_before = js("tuningNotes.slice()")
+        js("(() => { const s = document.getElementById('tuningPreset'); s.value = 'std5'; s.dispatchEvent(new Event('change')); })()")
+        report["tuning_5_strings"] = wait_strings(["B", "E", "A", "D", "G"]) and js(
+            "[tabDataView.strings.join(' '), document.querySelectorAll('#tuningStrings input').length]")
+        js(f"setTuning({json.dumps(tuning_before)})")
+        report["tuning_restored"] = wait_strings(tuning_before) and js("tabData") == tab
+
+        # biblioteka (osobny katalog testu): utwór jest na liście i otwiera się z niej bez separacji
+        js("loadLibrary()")
+        time.sleep(0.5)
+        report["library_entries"] = js("library.entries.map(e => e.name)")
+        js("window.__libT = performance.now(); window.__libDone = false; "
+           "openFromLibrary(library.entries[0]).then(() => { window.__libT = performance.now() - window.__libT; window.__libDone = true; })")
+        for _ in range(100):
+            time.sleep(0.1)
+            if js("window.__libDone"):
+                break
+        report["library_open_seconds"] = round(js("window.__libT") / 1000, 2)
+        report["library_same_tab"] = js("tabData") == tab and js("document.getElementById('errorBox').textContent") == ""
 
         # z Findera aplikacja startuje bez LANG — pbpaste oddałby wtedy MacRoman zamiast UTF-8
         env = {**os.environ, "LANG": "en_US.UTF-8"}
         before = subprocess.run(["pbpaste"], capture_output=True, env=env).stdout
-        for btn in ("downloadTabBtn", "downloadMidiBtn", "downloadMusicXmlBtn", "downloadBassBtn", "copyBtn"):
+        for btn in ("downloadTabBtn", "downloadMidiBtn", "downloadMusicXmlBtn", "downloadBassBtn",
+                    "downloadBackingBtn", "copyBtn"):
             js(f"document.getElementById('{btn}').click()")
             time.sleep(1.0)
         report["clipboard_has_tab"] = subprocess.run(["pbpaste"], capture_output=True, env=env).stdout == tab.encode()

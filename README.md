@@ -6,7 +6,7 @@
 
 Local audio tool that does two things:
 
-1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and generates a 4-string bass tab (with optional MIDI, MusicXML export and isolated bass WAV).
+1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and shows it as bass tab (4 or 5 strings) and/or standard notation in bass clef, with a practice player (backing track without bass, loop, slow-down). Optional MIDI, MusicXML, isolated bass and backing WAV.
 2. **Vocals + Instrumental split** — separates a song into two stems (vocals/drums/bass/other + the rest) and lets you download both as WAV.
 3. **Metronome** — built-in play-along metronome with tap tempo, auto-filled BPM from extraction.
 
@@ -29,9 +29,10 @@ On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windo
 3. **Pitch:** [CREPE](https://github.com/maxrmorrison/torchcrepe) (default, `full` model) or librosa `pyin` (faster, less accurate). The tuning offset of the whole recording is estimated and removed before rounding to notes.
 4. **Notes:** stable-pitch segments are split at bass onsets (repeated notes) and their starts are pulled to the onset (the pitch tracker reacts late).
 5. **Quantization:** to subdivisions of the *detected beats*, not a fixed 60/BPM grid from 0 s. The *Auto* grid picks 1/16 or 1/8T (shuffle) per song.
-6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), drop tunings and B-E-A-D get correct octaves. MIDI export carries a tempo map; MusicXML has ties across bar lines and dotted/triplet values.
+6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), for 4- or 5-string tunings; drop tunings and B-E-A-D get correct octaves. Notes that can't be played in the chosen tuning stay in the notation and the player and are marked `?` in the tab. MIDI export carries a tempo map; MusicXML has ties across bar lines, dotted/triplet values, the estimated key and bass-clef octave transposition.
+7. **Notation:** key estimated from a duration-weighted pitch-class histogram (Krumhansl–Kessler profiles); notes spelled in that key (sharps in sharp keys and for the minor leading tone, flats otherwise).
 
-Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`), `eval/` (accuracy measurement), `tests/`.
+Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`, `jobs`, `library`), `eval/` (accuracy measurement), `tests/`.
 
 ## Accuracy
 
@@ -41,6 +42,7 @@ Measured with `eval/evaluate.py` (mir_eval note F1: onset within ±50 ms and cor
 |---|---|---|
 | Synthetic set (5 songs: offset start, 3/4, accelerando, detuned, funk 16ths), clean bass | 0.57 | **0.88** |
 | [BabySlakh](https://zenodo.org/records/4603870) (19 songs, 60 s each), full pipeline | 0.41 | **0.71** |
+| [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (17 lines played on a real bass), bass only | — | **0.76** |
 | Meter correct on BabySlakh | 79 % | **100 %** |
 | Tempo error on BabySlakh | 30 % | **2.5 %** |
 
@@ -61,8 +63,13 @@ To reproduce:
 ```bash
 .venv/bin/pip install -r eval/requirements.txt
 .venv/bin/python eval/make_synthetic.py
-.venv/bin/python eval/evaluate.py --dataset synthetic   # BabySlakh: download into eval/data/babyslakh_16k
+.venv/bin/python eval/evaluate.py --dataset synthetic
+# download into eval/data/babyslakh_16k and eval/data/idmt_bass_single, then:
+.venv/bin/python eval/evaluate.py --dataset babyslakh --demucs-model bs_roformer_sw
+.venv/bin/python eval/diagnose.py --dataset idmt         # what causes the errors
 ```
+
+Known weak spots from that diagnosis: bar lines are off by a beat or more in 6 of the 19 BabySlakh songs, *Auto* misses triplet feel (choose 1/8T by hand), and slap pops are often not detected.
 
 Unit tests: `.venv/bin/python -m pytest tests`.
 
@@ -126,7 +133,7 @@ A self-contained app with a native window: after building it you need no Python,
 scripts/build_macos_app.sh
 ```
 
-About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.4.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
+About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.5.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
 
 - Models are downloaded on first use (~900 MB) into the same caches the launcher uses (`~/.cache/…`), so both share them.
 - Saving tab/MIDI/MusicXML/WAV opens a native "Save as" dialog; copy goes to the system clipboard.
@@ -158,9 +165,27 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 ### Bass → Tablature
 
-Upload a song, pick options, hit run. The progress bar shows the real progress of separation and pitch tracking. Output is an ASCII tab plus optional MIDI / MusicXML / isolated bass WAV. Built-in audio players let you listen to the original track and separated stems directly in the browser.
+The window works like a desktop app: settings and the run button in a sidebar, the result filling the rest of the window, the metronome in a bar at the bottom — no page scrolling. Choose or drop a song (anywhere on the window), pick options, hit run. The progress bar shows the real progress of separation and pitch tracking.
+
+The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. Copy and .txt give the tab as plain text; the *Save* menu has .txt, MIDI, MusicXML, isolated bass and backing without bass (WAV).
+
+**Practice player** under the score:
+
+- track: original, backing without bass (play along), or the isolated bass;
+- a cursor follows the music and highlights the note being played; click anywhere in the score to jump there;
+- drag across bars to loop them (Shift+click extends the loop, double-click loops one bar, click outside or Esc to clear);
+- tempo 50–120% without changing pitch;
+- *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click* adds a click on the detected beats.
+
+Shortcuts: ⌘O choose a file, ⌘↵ run, ⌘+ / ⌘− / ⌘0 zoom (Ctrl instead of ⌘ on Windows/Linux); Space play/pause, ← / → previous / next bar, Esc clear loop.
+
+Switching to *Vocals + Instrumental* and back keeps the result of each mode. In a narrow browser window (phone, tablet) the layout switches to a single scrolling column.
 
 After a result is shown, changing the threshold, grid, tuning or export options re-computes the tab in well under a second (no new separation); switching the engine re-runs only the pitch tracker.
+
+**Library.** Every extracted song is kept in a library in the sidebar (name, length, BPM, key, tuning). Clicking a song reopens it in a fraction of a second — no separation, no pitch tracking — with the settings you last used for it (tuning, threshold, grid, engine). Uploading the same recording again, even under another name, is recognised by its SHA-256 and is just as fast. The library lives in `~/Library/Application Support/BassLift/library` (Windows: `%APPDATA%\BassLift\library`, Linux: `~/.local/share/basslift/library`; `BASSLIFT_LIBRARY_DIR` overrides). Each song stores the original file, the bass and the backing track as FLAC and the analysis — roughly 40–80 MB for a 4-minute song (less with an MP3 original). The size limit (1–50 GB, default 3 GB) is set next to the library title; beyond it the least recently opened songs are removed. ✕ on a song (click twice) removes it.
+
+**Tunings.** The tab follows the chosen tuning. If some notes are below the lowest string, they are marked with a red `?` and the result bar suggests a tuning in which everything is playable (one click to switch). For tunings lowered as a whole (½ step, whole step, Drop C…), the notation follows published bass books: it is written as in standard tuning (or Drop D), so a note on the staff is the same place on the neck; a line above the score says e.g. *Tune down ½ step: E♭–A♭–D♭–G♭*, the key pill shows the sounding key with the written key in brackets, and MusicXML carries the transposition so notation programs play the right pitch. Other tunings (Drop D, low B, 5-string) are written at sounding pitch.
 
 Tunable parameters:
 
@@ -169,7 +194,7 @@ Tunable parameters:
 | Separation model | BS-RoFormer SW | `htdemucs` is ~6× faster but less accurate (note F1 0.59 vs 0.71 on BabySlakh); `htdemucs_ft` ~4× slower than htdemucs for +0.02 |
 | Transcription engine | CREPE | `pyin` is faster but much less accurate |
 | Detection threshold | 40 (out of 127) | Lower = more notes (incl. ghost notes), higher = only confident notes |
-| Tuning | E A D G | 4 strings; drop D, drop C, B-E-A-D etc. get the right octave |
+| Tuning | Standard (E A D G) | Presets: Drop D, ½ step down, whole step down, Drop C, low B (B E A D), tenor (A D G C), 5-string (B E A D G), 5-string high C (E A D G C); or type your own notes per string (D, Eb, F#; H and Polish es/is accepted). Remembered |
 | Quantization | Auto | 1/16, or 1/8T when the song clearly swings; also manual 1/8, 1/8T, 1/16, 1/16T |
 
 ### Vocals + Instrumental split
@@ -189,6 +214,11 @@ POST /api/jobs                        → start a job (multipart: file, kind=ext
 GET  /api/jobs/{job_id}               → {state: queued|running|done|error, stage, progress 0..1, result}
 POST /api/jobs/{job_id}/retranscribe  → new job with other settings (threshold, grid, tuning, engine,
                                         exports) — reuses separation and analysis, no Demucs re-run
+GET  /api/library                     → {entries: [{id, name, opened, size, settings, summary}], used, limit} (bytes)
+POST /api/library/{id}/open           → job from the library (same settings form as retranscribe) → {job_id}
+GET  /api/library/{id}/original       → the original recording (player)
+DELETE /api/library/{id}              → remove a song from the library
+POST /api/library/limit               → set the size limit (form: limit_gb)
 POST /extract                         → same as an extract job, answered when finished (blocking)
 POST /separate                        → same as a separate job, answered when finished (blocking)
 GET  /download/{file_id}              → fetch a cached stem WAV
@@ -196,7 +226,9 @@ GET  /bass/{file_id}                  → fetch isolated bass stem
 GET  /health                          → version info
 ```
 
-Jobs and their files are kept for 30 minutes after last use. One heavy job runs at a time (others wait as `queued`), which keeps memory use bounded. See `server.py` and `basslift/jobs.py` for parameters.
+Jobs and their files are kept for 30 minutes after last use; separation and analysis of extract jobs also go to the library, so the same recording is never separated twice. One heavy job runs at a time (others wait as `queued`), which keeps memory use bounded. See `server.py` and `basslift/jobs.py` for parameters.
+
+Any web page may call the API (CORS is open), except `/api/library*`: it holds your songs, so it answers only pages served from this computer and programs without a browser.
 
 ## Limitations
 
@@ -206,6 +238,8 @@ Jobs and their files are kept for 30 minutes after last use. One heavy job runs 
 - Free-time playing (no steady pulse) will produce odd bar lines.
 - With htdemucs, some mixes get the bass assigned to other instruments; BassLift then falls back to the low band, which is less accurate. BS-RoFormer (default) did not show this on the test set.
 - The detection threshold is the most important knob. Start at 40 and adjust to taste.
+- CREPE's range starts at C1 (32.7 Hz), so the open low B (B0) of a 5-string or B-E-A-D tuning is out of its reach; notes from C1 up (fret 1 of the B string) are fine. `pyin` reaches B0 but is less accurate overall.
+- The key is an estimate from the bass line alone; modal or chromatic lines can get a neighbouring key signature (the notes themselves are still right).
 
 ## License
 

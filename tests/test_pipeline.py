@@ -99,9 +99,36 @@ def test_tuning_offset_is_removed():
     ("DADG", [26, 33, 38, 43]),
     ("BEAD", [23, 28, 33, 38]),
     ("CGCF", [24, 31, 36, 41]),
+    ("ADGC", [33, 38, 43, 48]),       # tenorowy
+    ("BEADG", [23, 28, 33, 38, 43]),  # 5 strun
+    ("EADGC", [28, 33, 38, 43, 48]),  # 5 strun, wysokie C
 ])
 def test_tuning_octaves(names, expected):
     assert notation.tuning_to_midi(list(names)) == expected
+
+
+def test_tuning_note_names():
+    assert notation.tuning_to_midi(["Eb", "Ab", "Db", "Gb"]) == [27, 32, 37, 42]
+    assert [notation.note_display(n) for n in ["eb", "E♭", "fis", "Es", "H", "c#", "F♯"]] == \
+        ["Eb", "Eb", "F#", "Eb", "B", "C#", "F#"]
+    assert notation.parse_note("X") is None and notation.parse_note("Ebb") is None
+
+
+@pytest.mark.parametrize("names,base,transpose", [
+    ("E A D G", "standard", 0),
+    ("D A D G", "drop_d", 0),
+    ("Eb Ab Db Gb", "standard", 1),
+    ("D G C F", "standard", 2),
+    ("C G C F", "drop_d", 2),          # Drop C = Drop D o cały ton niżej
+    ("B E A D", None, 0),              # niskie B: nie „E o 2½ tonu niżej”
+    ("A D G C", None, 0),
+    ("B E A D G", "standard5", 0),
+    ("Bb Eb Ab Db Gb", "standard5", 1),
+])
+def test_tuning_info_detects_tune_down(names, base, transpose):
+    info = notation.tuning_info(names.split())
+    assert (info["base"], info["transpose"]) == (base, transpose)
+    assert info["names"] == names.split()
 
 
 def test_fingering_stays_in_position():
@@ -135,3 +162,141 @@ def test_midi_export_has_tempo_map():
     g = make_grid(offset=0.0)
     q = rhythm.quantize([note(0.0, 0.4, 28)], g, "16")
     assert notation.notes_to_midi_b64(q, g)
+
+
+# ── tabulatura jako dane (renderer SVG) ──────────
+def test_tab_data_eighths_and_rest_fill_the_bar():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(i * 0.25, i * 0.25 + 0.2, 28) for i in range(4)], g, "16")  # 4 ósemki E1
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    assert d["strings"] == ["G", "D", "A", "E"] and d["bars"] == 1
+    assert [(n["pos"], n["kind"], n["string"], n["fret"]) for n in d["notes"]] == \
+        [(i * 0.5, "eighth", 3, 0) for i in range(4)]  # struna E na dole, pusta
+    assert [(r["pos"], r["kind"]) for r in d["rests"]] == [(2.0, "half")]
+
+
+def test_tab_data_fingering_matches_ascii_and_values():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.75, 36), note(0.75, 1.0, 40)], g, "16")  # ćwierćnuta z kropką + ósemka
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    expected = notation.fingering([36, 40], notation.tuning_to_midi(["E", "A", "D", "G"]))
+    assert [(n["string"], n["fret"]) for n in d["notes"]] == [(3 - s, f) for s, f in expected]
+    assert (d["notes"][0]["kind"], d["notes"][0]["dots"]) == ("quarter", 1)
+    assert d["notes"][1]["kind"] == "eighth"
+
+
+def test_tab_data_three_four_and_empty_bar():
+    g = make_grid(offset=0.0, bpb=3)
+    q = rhythm.quantize([note(0.0, 0.4, 28), note(3.0, 3.4, 33)], g, "16")  # takty 1 i 3 (2 pusty)
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    assert d["beats_per_bar"] == 3 and d["bars"] == 3
+    assert [n["bar"] for n in d["notes"]] == [0, 2]
+    empty = [r for r in d["rests"] if r["bar"] == 1]
+    assert [(r["pos"], r["kind"], r["dots"]) for r in empty] == [(0.0, "half", 1)]  # pełny takt 3/4
+
+
+def test_tab_data_note_held_over_barline_is_not_a_rest():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(1.5, 2.5, 28)], g, "16")  # od 4. beatu taktu 1 przez 2 beaty
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    n = d["notes"][0]
+    assert (n["bar"], n["pos"], n["kind"]) == (0, 3.0, "quarter")
+    assert [(t["bar"], t["kind"]) for t in n["tail"]] == [(1, "quarter")]
+    assert [(p["bar"], p["pos"], p["kind"]) for p in n["pieces"]] == [(0, 3.0, "quarter"), (1, 0.0, "quarter")]
+    assert all(r["pos"] >= 1.0 for r in d["rests"] if r["bar"] == 1)  # bez pauzy pod łukiem
+
+
+def test_tab_data_pieces_follow_beats():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.25, 1.0, 28), note(1.0, 1.75, 33)], g, "16")
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    synco, dotted = d["notes"]
+    # ósemka na „i” + ćwierćnuta na beacie 2 zamiast ćwierćnuty z kropką przez beat
+    assert [(p["pos"], p["kind"], p["dots"]) for p in synco["pieces"]] == [(0.5, "eighth", 0), (1.0, "quarter", 0)]
+    # od beatu jedna wartość: ćwierćnuta z kropką bez łuku
+    assert [(p["pos"], p["kind"], p["dots"]) for p in dotted["pieces"]] == [(2.0, "quarter", 1)]
+
+
+def test_tab_data_has_times_for_the_player():
+    g = make_grid(offset=0.43)
+    q = rhythm.quantize([note(0.43, 0.6, 28), note(1.43, 1.9, 33), note(2.93, 3.2, 31)], g, "16")
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    assert len(d["beat_times"]) == d["bars"] * 4 + 1
+    assert d["beat_times"][0] == pytest.approx(0.43, abs=1e-3)
+    assert np.all(np.diff(d["beat_times"]) > 0)
+    assert [n["pitch"] for n in d["notes"]] == [28, 33, 31]
+    assert d["notes"][1]["start"] == pytest.approx(d["beat_times"][2], abs=1e-3)  # beat 3 taktu 1
+    assert all(n["end"] > n["start"] for n in d["notes"])
+
+
+def test_key_estimate_and_spelling():
+    e_minor = [28, 30, 31, 33, 35, 36, 38, 40, 28, 31, 35, 28]  # E F# G A H C D E …
+    notes = [{"pitch": p, "beats": 1.0} for p in e_minor]
+    key = notation.estimate_key(notes)
+    assert key["fifths"] == 1
+    assert notation.spell(39, {"fifths": 1, "mode": "minor", "tonic": 4})[:2] == (1, 1)    # D# w e-moll
+    assert notation.spell(34, {"fifths": -1, "mode": "major", "tonic": 5})[:2] == (6, -1)  # B w F-dur
+    assert notation.spell(35, {"fifths": -1, "mode": "major", "tonic": 5})[:2] == (6, 0)   # H w F-dur
+    assert notation.spell(37, {"fifths": -1, "mode": "minor", "tonic": 2})[:2] == (0, 1)   # C# w d-moll
+    # E1 (pusta E) zapisuje się jako E2: pierwsza linia dodana pod pięciolinią
+    assert notation.staff_step(28, {"fifths": 0, "mode": "major", "tonic": 0}) == (16, 0)
+
+
+def test_staff_accidentals_last_until_barline():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.2, 30), note(0.5, 0.7, 30), note(1.0, 1.2, 29), note(2.0, 2.2, 30)], g, "16")
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")  # mniej niż 8 nut: bez znaków przy kluczu
+    assert d["key"]["fifths"] == 0
+    # F#, F# (krzyżyk obowiązuje), F (kasownik), F# w następnym takcie (znów krzyżyk)
+    assert [n["staff"]["acc"] for n in d["notes"]] == [1, None, 0, 1]
+
+
+def test_musicxml_is_written_for_bass_with_key():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.25, 28)], g, "16")
+    root = ET.fromstring(notation.notes_to_musicxml(q, g).split("\n", 2)[2])
+    assert root.find(".//transpose/octave-change").text == "-1"
+    assert root.find(".//key/fifths").text == "0"
+    pitch = root.find(".//note/pitch")
+    assert (pitch.find("step").text, pitch.find("octave").text) == ("E", "2")  # brzmi E1
+
+
+def test_tab_data_five_strings_and_notes_outside_the_tuning():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.2, 24), note(0.5, 0.7, 26), note(1.0, 1.2, 43)], g, "16")  # C1 D1 G2
+    d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
+    # w standardzie C1 i D1 nie da się zagrać: zostają (nuty, odtwarzacz), w TAB bez progu na strunie E
+    assert [(n["string"], n["fret"], n["out"]) for n in d["notes"]] == [(3, None, "low"), (3, None, "low"), (0, 0, None)]
+    assert d["out_of_range"] == 2 and all("staff" in n for n in d["notes"])
+    d5 = notation.tab_data(q, g, ["B", "E", "A", "D", "G"], "16")
+    assert d5["strings"] == ["G", "D", "A", "E", "B"] and d5["out_of_range"] == 0
+    assert [(n["string"], n["fret"]) for n in d5["notes"]][:2] == [(4, 1), (4, 3)]
+    tab = notation.generate_tab(q, g, ["B", "E", "A", "D", "G"], "16").splitlines()
+    assert [line[:2] for line in tab[1:6]] == ["G ", "D ", "A ", "E ", "B "]
+    tab4 = notation.generate_tab(q, g, ["E", "A", "D", "G"], "16")
+    assert "E |?" in tab4 and "Poza zakresem stroju (?): 2" in tab4
+
+
+def test_tune_down_is_written_like_standard():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([note(0.0, 0.2, 27), note(0.5, 0.7, 32)], g, "16")  # Eb1, Ab1 — puste struny
+    d = notation.tab_data(q, g, ["Eb", "Ab", "Db", "Gb"], "16")
+    std = notation.tab_data(rhythm.quantize([note(0.0, 0.2, 28), note(0.5, 0.7, 33)], g, "16"),
+                            g, ["E", "A", "D", "G"], "16")
+    # te same progi i ta sama pozycja na pięciolinii co E1, A1 w stroju standardowym
+    assert [(n["fret"], n["staff"]) for n in d["notes"]] == [(n["fret"], n["staff"]) for n in std["notes"]]
+    assert [n["pitch"] for n in d["notes"]] == [27, 32]  # odtwarzacz gra to, co brzmi
+    assert d["tuning"]["transpose"] == 1
+    root = ET.fromstring(notation.notes_to_musicxml(q, g, 1).split("\n", 2)[2])
+    assert root.find(".//transpose/chromatic").text == "-1"
+    pitch = root.find(".//note/pitch")
+    assert (pitch.find("step").text, pitch.find("alter"), pitch.find("octave").text) == ("E", None, "2")
+
+
+def test_concert_key_follows_the_recording():
+    g = make_grid(offset=0.0, n=80)
+    eb_minor = [27, 29, 30, 32, 34, 35, 37, 39, 27, 30, 34, 27]  # es-moll brzmiąco
+    q = rhythm.quantize([note(i * 0.5, i * 0.5 + 0.4, p) for i, p in enumerate(eb_minor)], g, "16")
+    d = notation.tab_data(q, g, ["Eb", "Ab", "Db", "Gb"], "16")
+    assert (d["key"]["fifths"], d["key"]["mode"]) == (1, "minor")             # zapis: e-moll
+    assert (d["concert_key"]["tonic"], d["concert_key"]["mode"]) == (3, "minor")  # brzmi: es/dis-moll

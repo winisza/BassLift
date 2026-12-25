@@ -8,7 +8,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from basslift import jobs, rhythm, separation, transcribe as tr  # noqa: E402
+from basslift import jobs, library, rhythm, separation, transcribe as tr  # noqa: E402
+from basslift.library import Library  # noqa: E402
 from test_pipeline import make_grid, pitch_track  # noqa: E402
 
 SR = 22050
@@ -119,3 +120,187 @@ def test_workdir_stays_in_use_while_a_retranscription_lives(tmp_path, fake_model
         del store._jobs[first.id]            # rodzic wygasł, dziecko wciąż żyje
     assert store.in_use(first.session.workdir.name)
     assert store.get(child.id).session.workdir == first.session.workdir
+
+
+def test_index_is_not_cached_by_the_webview():
+    from fastapi.testclient import TestClient
+    import server
+    r = TestClient(server.app).get("/")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_extract_saves_backing_track_for_the_player(tmp_path, fake_models):
+    store = jobs.JobStore(tmp_path)
+    job = store.submit("extract", upload(tmp_path), params(export_bass=False), wait=True)
+    assert job.state == "done", job.error
+    audio = job.result["audio"]
+    assert audio == {"bass": f"/bass/{job.id}_bass", "backing": f"/bass/{job.id}_backing"}
+    assert (tmp_path / f"{job.id}_backing.wav").exists()
+    again = store.retranscribe(job, params(slider=90), wait=True)
+    assert again.result["audio"] == audio  # ta sama ścieżka — odtwarzanie się nie przerywa
+
+
+def test_bad_tuning_is_rejected_with_400():
+    from fastapi.testclient import TestClient
+    import server
+    r = TestClient(server.app).post("/api/jobs", files={"file": ("a.wav", b"RIFF")},
+                                    data={"tuning": "E,A,X,G"})
+    assert r.status_code == 400 and "strój" in r.json()["detail"]
+    from basslift import jobs
+    assert jobs.parse_tuning("eb, ab, db, gb") == ["Eb", "Ab", "Db", "Gb"]
+    assert jobs.parse_tuning("B,E,A,D,G") == ["B", "E", "A", "D", "G"]
+
+
+# ── biblioteka utworów ──────────────────────────
+def lib_store(tmp_path):
+    return jobs.JobStore(tmp_path / "cache", library=Library(tmp_path / "lib"))
+
+
+def upload_named(tmp_path, name, data=b"song-bytes"):
+    f = tmp_path / name
+    f.write_bytes(data)
+    return f
+
+
+def test_same_file_again_skips_separation_and_analysis(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(name="Song.wav"), wait=True)
+    assert first.state == "done", first.error
+    lib_id = first.result["library_id"]
+    assert lib_id and first.result["audio"]["mix"] == f"/api/library/{lib_id}/original"
+    # to samo nagranie pod inną nazwą (np. po restarcie): bez separacji i bez analizy
+    again = store.submit("extract", upload_named(tmp_path, "b.wav"), params(name="Copy.wav"), wait=True)
+    assert again.state == "done", again.error
+    assert fake_models["separate"] == 1 and len(fake_models["analyze"]) == 1
+    assert again.result["library_id"] == lib_id
+    assert again.result["tab"] == first.result["tab"]
+    assert (tmp_path / "cache" / f"{again.result['audio']['backing'].rsplit('/', 1)[1]}.wav").exists()
+    # inne nagranie: nowy wpis
+    other = store.submit("extract", upload_named(tmp_path, "c.wav", b"other"), params(), wait=True)
+    assert fake_models["separate"] == 2 and other.result["library_id"] != lib_id
+
+
+def test_open_from_library_restores_last_settings_and_new_engine_is_kept(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(name="Song.wav"), wait=True)
+    lib_id = first.result["library_id"]
+    store.retranscribe(first, params(tuning=["D", "A", "D", "G"], engine="pyin"), wait=True)
+    entry = store.library.entries()[0]
+    assert entry["name"] == "Song.wav" and entry["settings"]["tuning"] == ["D", "A", "D", "G"]
+    assert entry["settings"]["engine"] == "pyin" and entry["summary"]["notes"] == 3
+    assert (tmp_path / "lib" / lib_id / "original.wav").read_bytes() == b"song-bytes"
+    # nowy serwer (pusta pamięć), ten sam katalog biblioteki: obie analizy są na dysku
+    fresh = jobs.JobStore(tmp_path / "cache2", library=Library(tmp_path / "lib"))
+    for engine in ("crepe", "pyin"):
+        job = fresh.open_library(lib_id, params(engine=engine), wait=True)
+        assert job.state == "done", job.error
+        assert job.result["name"] == "Song.wav" and job.result["library_id"] == lib_id
+    assert fake_models["separate"] == 1 and len(fake_models["analyze"]) == 2  # crepe + pyin raz
+    with pytest.raises(KeyError):
+        fresh.open_library("0" * 24, params())
+
+
+def test_unreadable_analysis_is_recomputed_from_stems(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    first = store.submit("extract", upload_named(tmp_path, "a.wav"), params(), wait=True)
+    lib_id = first.result["library_id"]
+    pkl = next((tmp_path / "lib" / lib_id).glob("*/analysis.pkl"))
+    pkl.write_bytes(b"not a pickle")
+    job = jobs.JobStore(tmp_path / "c2", library=Library(tmp_path / "lib")).open_library(lib_id, params(), wait=True)
+    assert job.state == "done", job.error
+    assert fake_models["separate"] == 1 and fake_models["analyze"][-1]["grid_reused"] is False
+
+
+def test_library_limit_evicts_least_recently_opened(tmp_path, fake_models):
+    store = lib_store(tmp_path)
+    ids = []
+    for i in range(3):
+        job = store.submit("extract", upload_named(tmp_path, f"{i}.wav", bytes([i]) * 10), params(name=f"{i}.wav"), wait=True)
+        ids.append(job.result["library_id"])
+    sizes = {e["id"]: e["size"] for e in store.library.entries()}
+    # limit na dwa utwory: znika najdawniej otwierany (pierwszy)
+    store.library.set_limit((sizes[ids[1]] + sizes[ids[2]] + 100) / 1024 ** 3)
+    assert [e["id"] for e in store.library.entries()] == [ids[2], ids[1]]
+    assert store.library.delete(ids[1]) and not store.library.delete(ids[1])
+
+
+def test_library_api(tmp_path, fake_models, monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+    lib = Library(tmp_path / "lib")
+    monkeypatch.setattr(server, "library", lib)
+    monkeypatch.setattr(server, "jobs_store", jobs.JobStore(tmp_path / "cache", library=lib))
+    client = TestClient(server.app, base_url="http://127.0.0.1:47831")
+    r = client.post("/api/jobs", files={"file": ("My Song.wav", b"RIFFdata")},
+                    data={"kind": "extract", "demucs_model": "htdemucs"})
+    job_id = r.json()["job_id"]
+    for _ in range(200):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job["state"] in ("done", "error"):
+            break
+    assert job["state"] == "done", job["error"]
+    listing = client.get("/api/library").json()
+    entry = listing["entries"][0]
+    assert entry["name"] == "My Song.wav" and listing["used"] > 0 and listing["limit"] > 0
+    assert client.get(f"/api/library/{entry['id']}/original").content == b"RIFFdata"
+    opened = client.post(f"/api/library/{entry['id']}/open", data={"tuning": "B,E,A,D,G"}).json()
+    assert client.get(f"/api/jobs/{opened['job_id']}").status_code == 200
+    assert client.delete(f"/api/library/{entry['id']}").status_code == 200
+    assert client.post(f"/api/library/{entry['id']}/open").status_code == 404
+    assert client.get("/api/library/../../etc/original").status_code == 404
+    assert client.post("/api/library/limit", data={"limit_gb": "0.1"}).status_code == 400
+
+
+def add_entry(lib, entry_id="a" * 24, name="Song.wav"):
+    d = lib.root / entry_id
+    d.mkdir(parents=True)
+    (d / "original.wav").write_bytes(b"RIFFdata")
+    library._write_json(d / "meta.json", {"id": entry_id, "name": name, "suffix": ".wav", "opened": 1})
+    return entry_id
+
+
+def test_library_is_closed_to_other_websites(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+    lib = Library(tmp_path / "lib")
+    monkeypatch.setattr(server, "library", lib)
+    entry = add_entry(lib)
+    client = TestClient(server.app, base_url="http://127.0.0.1:47831")
+    for origin in ("https://evil.example", "null", "http://localhost.evil.example"):
+        h = {"Origin": origin}
+        assert client.get("/api/library", headers=h).status_code == 403
+        assert client.get(f"/api/library/{entry}/original", headers=h).status_code == 403
+        assert client.post(f"/api/library/{entry}/open", headers=h).status_code == 403
+        assert client.post("/api/library/limit", data={"limit_gb": "0.5"}, headers=h).status_code == 403
+        assert client.delete(f"/api/library/{entry}", headers=h).status_code == 403
+    assert client.get("/api/library", headers={"Host": "evil.example:47831"}).status_code == 403
+    assert lib.meta(entry) and not (lib.root / "settings.json").exists()
+    # własny interfejs i lokalne narzędzia dalej działają, reszta API pozostaje otwarta
+    for origin in ("http://127.0.0.1:47831", "http://localhost:3000"):
+        assert client.get("/api/library", headers={"Origin": origin}).status_code == 200
+    assert client.get("/api/library", headers={"Host": "localhost:8000"}).status_code == 200
+    assert client.get("/health", headers={"Origin": "https://tool.example"}).status_code == 200
+    assert client.delete(f"/api/library/{entry}", headers={"Origin": "http://127.0.0.1:47831"}).status_code == 200
+
+
+def test_library_keeps_any_file_name(tmp_path, monkeypatch):
+    """Windows zapisuje tekst w stronie kodowej systemu, gdy nie podać kodowania."""
+    real = Path.write_text
+    monkeypatch.setattr(Path, "write_text",
+                        lambda self, data, encoding=None, **k: real(self, data, encoding=encoding or "cp1250", **k))
+    lib = Library(tmp_path / "lib")
+    assert lib.meta(add_entry(lib, name="東京 – żółć.mp3"))["name"] == "東京 – żółć.mp3"
+
+
+def test_interrupted_store_leaves_nothing_behind(tmp_path, monkeypatch):
+    lib = Library(tmp_path / "lib")
+    src = tmp_path / "song.wav"
+    src.write_bytes(b"RIFFdata")
+
+    def full_disk(*a):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(separation, "save_wav", full_disk)
+    wav = np.zeros((2, 100), np.float32)
+    with pytest.raises(OSError):
+        lib.store("b" * 24, "song.wav", src, "htdemucs", SR, wav, wav, None, {}, False)
+    assert not (lib.root / ("b" * 24)).exists()

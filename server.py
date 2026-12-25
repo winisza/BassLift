@@ -6,30 +6,38 @@ Tryb deweloperski: uvicorn server:app --reload --port 8000
 Warstwa HTTP. Separacja, transkrypcja i zapis nut są w pakiecie basslift/.
 """
 
-import logging, shutil, time, tempfile, threading
+import ipaddress, logging, shutil, time, tempfile, threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import Depends, FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from basslift import jobs
+from basslift.library import Library, default_dir
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s")
 log = logging.getLogger("basslift")
 
-app = FastAPI(title="BassLift", version="0.4.0")
+app = FastAPI(title="BassLift", version="0.5.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(jobs.BadParams)
+def bad_params(_request, exc: jobs.BadParams):
+    return JSONResponse(status_code=400, content={"detail": str(exc)})
 
 ROOT_DIR = Path(__file__).parent
 
 
 @app.get("/")
 def index():
-    return FileResponse(ROOT_DIR / "web_gui.html")
+    # Bez tego WKWebView (BassLift.app) potrafi godzinami pokazywać interfejs sprzed aktualizacji
+    return FileResponse(ROOT_DIR / "web_gui.html", headers={"Cache-Control": "no-cache"})
 
 
 # Serwuj logo/ i fonts/ (czcionki lokalnie, żeby wygląd nie zależał od internetu)
@@ -37,7 +45,7 @@ for static in ("logo", "fonts"):
     if (ROOT_DIR / static).is_dir():
         app.mount(f"/{static}", StaticFiles(directory=ROOT_DIR / static), name=static)
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 
 ALLOWED_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
@@ -101,7 +109,8 @@ class Presence:
 
 
 presence = Presence()
-jobs_store = jobs.JobStore(BASS_CACHE_DIR, busy=presence.job)
+library = Library(default_dir())
+jobs_store = jobs.JobStore(BASS_CACHE_DIR, busy=presence.job, library=library)
 
 
 # ────────────────────────────────────────────────
@@ -154,6 +163,7 @@ def _save_upload(file: UploadFile, tmpdir: Path) -> Path:
 
 def _submit(file: UploadFile, kind: str, params: Dict, wait: bool) -> jobs.Job:
     _cleanup_cache()
+    params["name"] = Path(file.filename or "audio").name
     with tempfile.TemporaryDirectory() as tmp:
         return jobs_store.submit(kind, _save_upload(file, Path(tmp)), params, wait=wait)
 
@@ -218,6 +228,91 @@ def retranscribe(
     params = jobs.extract_params(parent.params["demucs_model"], note_threshold, tuning,
                                  export_midi, export_bass, quantize, transcription_engine)
     return {"job_id": jobs_store.retranscribe(parent, params).id}
+
+
+# ────────────────────────────────────────────────
+# Biblioteka utworów — wyniki zapamiętane na dysku (basslift/library.py)
+# ────────────────────────────────────────────────
+AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac", ".ogg": "audio/ogg",
+               ".m4a": "audio/mp4", ".aac": "audio/aac"}
+
+
+def _is_ip(host: Optional[str]) -> bool:
+    try:
+        return bool(ipaddress.ip_address(host or ""))
+    except ValueError:
+        return False
+
+
+def local_only(request: Request):
+    """CORS jest otwarty dla własnych narzędzi, ale biblioteka to trwałe dane użytkownika: bez tej
+    kontroli każda strona otwarta w przeglądarce mogłaby ją przeczytać i skasować. Origin musi być
+    lokalny (brak nagłówka = ta sama strona albo program spoza przeglądarki), a Host nie może być
+    obcą domeną wskazującą na 127.0.0.1 (DNS rebinding)."""
+    host, origin = request.url.hostname, request.headers.get("origin")
+    ok = host == "localhost" or _is_ip(host)
+    if origin is not None:
+        ok = ok and urlsplit(origin).hostname in {"localhost", "127.0.0.1", "::1", host}
+    if not ok:
+        raise HTTPException(403, "Biblioteka jest dostępna tylko z BassLift na tym komputerze")
+
+
+LOCAL_ONLY = [Depends(local_only)]
+
+
+@app.get("/api/library", dependencies=LOCAL_ONLY)
+def library_list():
+    entries = library.entries()
+    return {"entries": entries, "used": sum(e["size"] for e in entries), "limit": library.limit_bytes()}
+
+
+@app.post("/api/library/limit", dependencies=LOCAL_ONLY)
+def library_limit(limit_gb: float = Form(...)):
+    if not 0.5 <= limit_gb <= 1000:
+        raise HTTPException(400, "Limit biblioteki: od 0,5 do 1000 GB")
+    library.set_limit(limit_gb)
+    return library_list()
+
+
+@app.post("/api/library/{entry_id}/open", dependencies=LOCAL_ONLY)
+def library_open(
+    entry_id: str,
+    note_threshold: int = Form(40),
+    tuning: str = Form("E,A,D,G"),
+    export_midi: str = Form("no"),
+    export_bass: str = Form("no"),
+    quantize: str = Form("auto"),
+    transcription_engine: str = Form("crepe"),
+):
+    _cleanup_cache()
+    params = jobs.extract_params(jobs.separation.DEFAULT_MODEL, note_threshold, tuning, export_midi,
+                                 export_bass, quantize, transcription_engine)
+    try:
+        return {"job_id": jobs_store.open_library(entry_id, params).id}
+    except KeyError:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+
+
+@app.get("/api/library/{entry_id}/original", dependencies=LOCAL_ONLY)
+def library_original(entry_id: str):
+    try:
+        path = library.original(entry_id)
+    except KeyError:
+        path = None
+    if path is None:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+    return FileResponse(path, media_type=AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
+
+
+@app.delete("/api/library/{entry_id}", dependencies=LOCAL_ONLY)
+def library_delete(entry_id: str):
+    try:
+        deleted = library.delete(entry_id)
+    except KeyError:
+        deleted = False
+    if not deleted:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+    return {"ok": True}
 
 
 # ────────────────────────────────────────────────

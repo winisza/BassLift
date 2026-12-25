@@ -3,11 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BassLift — Bass Tab Extractor</title>
+<title>BassLift</title>
 <style>
   @import url('fonts/fonts.css');  /* lokalne kopie Google Fonts — działa offline */
 
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  /* 1rem = 13 px (tekst interfejsu jak w aplikacjach macOS); Cmd+ / Cmd− zmienia rozmiar
+     czcionki korzenia, więc skaluje się cały interfejs razem z tabulaturą */
+  html { font-size: 13px; height: 100%; }
 
   :root {
     --bg: #111520;
@@ -21,15 +25,17 @@
     --text2: #918e88;
     --text3: #5e5f66;
     --red: #d4605c;
-    --accent-soft: rgba(192,149,108,0.04);
+    --play: #e0a96d;   /* kursor odtwarzania i grana nuta */
+    --accent-soft: rgba(192,149,108,0.06);
     --accent-glow: rgba(192,149,108,0.4);
     --accent-glow-strong: rgba(192,149,108,0.5);
     --red-soft: rgba(212,96,92,0.08);
     --red-border: rgba(212,96,92,0.25);
     --btn-text-on-accent: #111520;
     --mono: 'Space Mono', monospace;
-    --sans: 'DM Sans', sans-serif;
-    --radius: 10px;
+    --sans: 'DM Sans', -apple-system, sans-serif;
+    --radius: 6px;
+    --sidebar-w: clamp(23rem, 26vw, 30rem);
   }
 
   :root[data-theme="light"] {
@@ -44,6 +50,7 @@
     --text2: #5a5347;
     --text3: #857a64;
     --red: #a83a36;
+    --play: #d2541f;
     --accent-soft: rgba(26,42,82,0.06);
     --accent-glow: rgba(26,42,82,0.35);
     --accent-glow-strong: rgba(26,42,82,0.5);
@@ -53,995 +60,864 @@
   }
 
   body {
+    height: 100%;
     background: var(--bg);
     color: var(--text);
-    font-family: var(--sans);
-    min-height: 100vh;
+    font: 1rem/1.4 var(--sans);
+    overflow: hidden;              /* okno aplikacji, nie przewijana strona */
+    overscroll-behavior: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Zachowanie jak w aplikacji: bez zaznaczania interfejsu, strzałka nad przyciskami */
+  .app { -webkit-user-select: none; user-select: none; }
+  input[type=text], input[type=number] { -webkit-user-select: text; user-select: text; }
+  button, select, label, input[type=range], input[type=checkbox] { cursor: default; }
+
+  /* ─── Szkielet okna ─── */
+  .app {
+    display: grid;
+    height: 100vh;
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas: "toolbar toolbar" "sidebar content" "transport transport";
+  }
+
+  .toolbar {
+    grid-area: toolbar;
     display: flex;
-    flex-direction: column;
     align-items: center;
-  }
-
-  header {
-    width: 100%;
-    padding: 2rem 2.5rem 1.5rem;
+    gap: 1.1rem;
+    height: 3.4rem;
+    padding: 0 1.1rem;
+    background: var(--bg2);
     border-bottom: 1px solid var(--border);
-    display: flex;
-    align-items: baseline;
-    gap: 1.5rem;
   }
-
   .logo {
     font-family: 'Boldonse', 'Impact', sans-serif;
-    font-size: 1.8rem;
-    font-weight: 400;
+    font-size: 1.25rem;
     color: var(--accent);
     letter-spacing: -0.02em;
     line-height: 1;
+    white-space: nowrap;
   }
-
   .logo span { color: var(--text3); }
-
-  .tagline {
-    font-size: 0.8rem;
-    color: var(--text3);
-    font-weight: 300;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-  }
-
+  .spacer { flex: 1; }
   .badge {
-    margin-left: auto;
-    font-size: 0.7rem;
-    font-family: var(--mono);
+    font: 0.7rem var(--mono);
     color: var(--accent);
     border: 1px solid var(--accent);
-    padding: 3px 8px;
+    padding: 0.15rem 0.45rem;
     border-radius: 4px;
-    opacity: 0.7;
+    opacity: 0.6;
   }
 
-  main {
-    width: 100%;
-    max-width: 860px;
-    padding: 2.5rem 1.5rem;
+  /* Przełącznik trybów jako kontrolka segmentowa */
+  .mode-tabs {
+    display: flex;
+    padding: 0.2rem;
+    gap: 0.2rem;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+  .mode-tab {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 0.3rem 0.9rem;
+    font: 500 0.92rem var(--sans);
+    color: var(--text2);
+    white-space: nowrap;
+  }
+  .mode-tab:hover { color: var(--text); }
+  .mode-tab.active { background: var(--bg); color: var(--accent); box-shadow: 0 0 0 1px var(--border2); }
+
+  .seg-switch {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .lang-btn, .theme-btn {
+    background: transparent;
+    border: none;
+    padding: 0.3rem 0.6rem;
+    font: 0.78rem var(--mono);
+    color: var(--text3);
+    line-height: 1;
+  }
+  .lang-btn.active, .theme-btn.active { background: var(--bg3); color: var(--accent); }
+  .lang-btn:hover:not(.active), .theme-btn:hover:not(.active) { color: var(--text2); }
+
+  /* ─── Panel boczny ─── */
+  .sidebar {
+    grid-area: sidebar;
+    overflow-y: auto;
+    padding: 1.1rem;
     display: flex;
     flex-direction: column;
-    gap: 2rem;
+    gap: 1.3rem;
+    border-right: 1px solid var(--border);
   }
-
   .section-label {
-    font-family: var(--mono);
-    font-size: 0.68rem;
+    font: 0.72rem var(--mono);
     color: var(--text3);
-    letter-spacing: 0.12em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
-    margin-bottom: 0.75rem;
+    margin-bottom: 0.55rem;
   }
 
-  /* Upload area */
   .upload-area {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    padding: 0.8rem 0.9rem;
     border: 1px dashed var(--border2);
     border-radius: var(--radius);
-    padding: 3rem 2rem;
-    text-align: center;
-    cursor: pointer;
-    transition: border-color 0.2s, background 0.2s;
-    position: relative;
+    transition: border-color 0.15s, background 0.15s;
   }
-  .upload-area:hover, .upload-area.drag { border-color: var(--accent); background: var(--accent-soft); }
-  .upload-area input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-
+  .upload-area:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .upload-area input { position: absolute; inset: 0; opacity: 0; }
   .upload-icon {
-    width: 48px; height: 48px;
-    margin: 0 auto 1rem;
-    border: 1px solid var(--border2);
-    border-radius: 50%;
+    width: 2.3rem; height: 2.3rem; flex-shrink: 0;
     display: flex; align-items: center; justify-content: center;
-    font-size: 1.3rem;
+    border: 1px solid var(--border2); border-radius: 50%;
+    color: var(--accent); font-size: 1.1rem;
   }
-
-  .upload-title { font-size: 1rem; font-weight: 500; margin-bottom: 0.4rem; }
-  .upload-sub { font-size: 0.8rem; color: var(--text3); }
+  .upload-title { font-weight: 500; }
+  .upload-sub { font-size: 0.82rem; color: var(--text3); }
 
   .file-chosen {
     display: none;
     align-items: center;
-    gap: 1rem;
+    gap: 0.7rem;
+    padding: 0.6rem 0.7rem;
     background: var(--bg3);
     border: 1px solid var(--border2);
     border-radius: var(--radius);
-    padding: 1rem 1.25rem;
   }
   .file-chosen.show { display: flex; }
-  .file-icon { font-size: 1.5rem; }
-  .file-name { font-family: var(--mono); font-size: 0.85rem; color: var(--text); flex: 1; }
-  .file-size { font-size: 0.75rem; color: var(--text3); }
+  .file-icon { color: var(--accent); font-size: 1.1rem; }
+  .file-info { flex: 1; min-width: 0; }
+  .file-name { font: 0.9rem var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-size { font-size: 0.8rem; color: var(--text3); }
   .file-remove {
-    background: none; border: none; color: var(--text3); cursor: pointer;
-    font-size: 1.1rem; padding: 4px; border-radius: 4px;
-    transition: color 0.15s;
+    background: none; border: none; color: var(--text3);
+    font-size: 1rem; padding: 0.2rem 0.3rem; border-radius: 4px;
   }
   .file-remove:hover { color: var(--red); }
 
-  /* Settings */
-  .settings-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 1rem;
-  }
-  @media (max-width: 540px) { .settings-grid { grid-template-columns: 1fr; } }
-
-  .setting-card {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 1rem 1.25rem;
-  }
-
-  .setting-name {
-    font-size: 0.8rem;
-    color: var(--text2);
-    margin-bottom: 0.6rem;
-    font-weight: 500;
-  }
-
-  select, input[type=number] {
+  .audio-player { display: none; margin-top: 0.6rem; }
+  .audio-player.show { display: block; }
+  .audio-player-label { font: 0.72rem var(--mono); color: var(--text3); letter-spacing: 0.06em; text-transform: uppercase; margin-bottom: 0.3rem; }
+  .audio-player audio {
     width: 100%;
+    height: 2.5rem;
+    filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9);
+  }
+  :root[data-theme="light"] .audio-player audio { filter: none; }
+
+  /* Ustawienia jako formularz: etykieta | kontrolka */
+  .form { display: flex; flex-direction: column; gap: 0.65rem; }
+  .form-row {
+    display: grid;
+    grid-template-columns: 7.2rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--text2);
+  }
+  .form-row > span:first-child { font-size: 0.92rem; }
+  .form-row .value { color: var(--accent); font-family: var(--mono); font-size: 0.85rem; }
+  .slider-row { display: flex; align-items: center; gap: 0.6rem; }
+  .slider-row .value { min-width: 1.8rem; text-align: right; }
+  .form-hint { grid-column: 2; display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--text3); margin-top: -0.35rem; }
+
+  select, input[type=number], input[type=text] {
+    width: 100%;
+    height: 2.2rem;
     background: var(--bg3);
     border: 1px solid var(--border2);
-    border-radius: 6px;
+    border-radius: 5px;
     color: var(--text);
-    font-family: var(--mono);
-    font-size: 0.85rem;
-    padding: 0.5rem 0.75rem;
+    font: 0.9rem var(--sans);
+    padding: 0 0.6rem;
     outline: none;
-    appearance: none;
-    cursor: pointer;
-    transition: border-color 0.15s;
   }
-  select:focus, input[type=number]:focus { border-color: var(--accent); }
+  select { appearance: none; background-image: linear-gradient(45deg, transparent 50%, var(--text2) 50%), linear-gradient(135deg, var(--text2) 50%, transparent 50%);
+    background-position: calc(100% - 0.95rem) 55%, calc(100% - 0.6rem) 55%; background-size: 0.35rem 0.35rem; background-repeat: no-repeat; padding-right: 1.6rem; }
+  select:focus, input:focus { border-color: var(--accent); }
 
-  .tuning-row {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-  }
-  .tuning-row input {
-    width: 52px;
-    text-align: center;
-    text-transform: uppercase;
-  }
-  .tuning-label { font-size: 0.7rem; color: var(--text3); font-family: var(--mono); }
+  .tuning-row { grid-column: 2; display: flex; gap: 0.35rem; margin-top: -0.2rem; }
+  .tuning-row input { height: 1.9rem; text-align: center; font-family: var(--mono); padding: 0; }
+  .tuning-row input.bad { border-color: var(--red); }
 
-  /* Backend status */
-  .backend-status {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.75rem 1rem;
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    font-size: 0.8rem;
+  .slider {
+    -webkit-appearance: none; appearance: none;
+    width: 100%; height: 4px;
+    background: var(--bg3); border: none; border-radius: 2px; outline: none; padding: 0;
   }
-  .status-dot {
-    width: 8px; height: 8px; border-radius: 50%;
-    background: var(--text3);
-    flex-shrink: 0;
-    transition: background 0.3s;
+  .slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 1.15rem; height: 1.15rem; border-radius: 50%;
+    background: var(--accent); border: 2px solid var(--bg);
   }
+  .slider::-moz-range-thumb { width: 1rem; height: 1rem; border-radius: 50%; background: var(--accent); border: 2px solid var(--bg); }
+
+  .checks { display: flex; flex-direction: column; gap: 0.4rem; }
+  .checkbox-row { display: flex; align-items: center; gap: 0.5rem; font-size: 0.9rem; color: var(--text2); }
+  .checkbox-row input { display: none; }
+  .checkmark {
+    width: 1.2rem; height: 1.2rem; flex-shrink: 0;
+    border: 1px solid var(--border2); border-radius: 4px; background: var(--bg3);
+    display: flex; align-items: center; justify-content: center; font-size: 0.75rem;
+  }
+  .checkbox-row input:checked + .checkmark { background: var(--accent); border-color: var(--accent); }
+  .checkbox-row input:checked + .checkmark::after { content: '✓'; color: var(--bg); font-weight: 700; }
+
+  /* Połączenie z serwerem (tylko gdy strona nie jest serwowana przez BassLift) */
+  .backend-status { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; font-size: 0.88rem; }
+  .status-dot { width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--text3); flex-shrink: 0; }
   .status-dot.ok { background: var(--accent); box-shadow: 0 0 6px var(--accent-glow); }
   .status-dot.err { background: var(--red); }
   .status-text { color: var(--text2); flex: 1; }
-  .backend-url-input {
+  .backend-url-input { font-family: var(--mono) !important; font-size: 0.8rem !important; }
+  .check-btn, .action-btn {
     background: var(--bg3);
     border: 1px solid var(--border2);
-    border-radius: 6px;
-    color: var(--text);
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    padding: 4px 8px;
-    width: 200px;
-    outline: none;
-  }
-  .check-btn {
-    background: none;
-    border: 1px solid var(--border2);
-    border-radius: 6px;
+    border-radius: 5px;
     color: var(--text2);
-    font-size: 0.75rem;
-    padding: 4px 10px;
-    cursor: pointer;
-    font-family: var(--mono);
-    transition: border-color 0.15s, color 0.15s;
+    font: 0.82rem var(--mono);
+    padding: 0.35rem 0.75rem;
+    white-space: nowrap;
   }
-  .check-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .check-btn:hover, .action-btn:hover { border-color: var(--accent); color: var(--accent); }
 
-  /* Run button */
+  /* Biblioteka utworów: wypełnia wolne miejsce panelu, przewija się sama */
+  .library { display: flex; flex-direction: column; flex: 1 1 0; min-height: 9rem; }
+  .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+  .lib-usage { display: flex; align-items: center; gap: 0.25rem; letter-spacing: 0; text-transform: none; }
+  .lib-limit { width: auto; height: 1.5rem; padding: 0 1.2rem 0 0.35rem; font: 0.72rem var(--mono); color: var(--text3);
+    background-color: transparent; border-color: transparent; background-position: calc(100% - 0.65rem) 55%, calc(100% - 0.35rem) 55%; }
+  .lib-limit:hover { border-color: var(--border2); }
+  .lib-filter { height: 1.9rem; margin-bottom: 0.4rem; font-size: 0.85rem; }
+  .lib-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 0.15rem; margin: 0 -0.35rem; }
+  .lib-empty { font-size: 0.8rem; color: var(--text3); padding: 0 0.35rem; line-height: 1.4; }
+  .lib-item {
+    display: flex; align-items: center; gap: 0.4rem;
+    padding: 0.4rem 0.35rem 0.4rem 0.55rem;
+    border-radius: 5px; border-left: 2px solid transparent;
+    cursor: pointer;
+  }
+  .lib-item:hover, .lib-item:focus-visible { background: var(--bg3); outline: none; }
+  .lib-item.active { border-left-color: var(--accent); background: var(--bg3); }
+  .lib-main { flex: 1; min-width: 0; }
+  .lib-name { font-size: 0.88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-item.active .lib-name { color: var(--accent); }
+  .lib-sub { font: 0.72rem var(--mono); color: var(--text3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lib-del {
+    flex-shrink: 0; background: none; border: none; border-radius: 4px;
+    color: var(--text3); font-size: 0.8rem; padding: 0.15rem 0.3rem; opacity: 0;
+  }
+  .lib-item:hover .lib-del, .lib-del:focus-visible, .lib-del.confirm { opacity: 1; }
+  .lib-del:hover { color: var(--red); }
+  .lib-del.confirm { color: var(--red); font: 0.72rem var(--sans); border: 1px solid var(--red); }
+
+  /* Uruchomienie i postęp */
+  .run-area { display: flex; flex-direction: column; gap: 0.7rem; margin-top: auto; }
   .run-btn {
     width: 100%;
-    padding: 1rem;
+    padding: 0.8rem;
     background: var(--accent);
     color: var(--btn-text-on-accent);
-    font-family: var(--mono);
-    font-size: 0.9rem;
-    font-weight: 700;
-    letter-spacing: 0.05em;
+    font: 700 0.95rem var(--mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
     border: none;
     border-radius: var(--radius);
-    cursor: pointer;
-    transition: opacity 0.15s, transform 0.1s;
-    text-transform: uppercase;
   }
   .run-btn:hover:not(:disabled) { opacity: 0.88; }
   .run-btn:active:not(:disabled) { transform: scale(0.99); }
-  .run-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+  .run-btn:disabled { opacity: 0.3; }
+  .shortcut-hint { text-align: center; font: 0.75rem var(--mono); color: var(--text3); margin-top: -0.3rem; }
 
-  /* Progress */
-  .progress-area {
-    display: none;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
+  .progress-area { display: none; flex-direction: column; gap: 0.5rem; }
   .progress-area.show { display: flex; }
-
-  .step-list { display: flex; flex-direction: column; gap: 0.5rem; }
-
-  .step {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    padding: 0.6rem 1rem;
-    border-radius: 7px;
-    font-size: 0.85rem;
-    transition: background 0.2s;
-  }
+  .progress-bar-wrap { height: 3px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .progress-bar { height: 100%; width: 0%; background: var(--accent); transition: width 0.4s ease; }
+  .step-list { display: flex; flex-direction: column; gap: 0.2rem; }
+  .step { display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.5rem; border-radius: 5px; font-size: 0.88rem; }
   .step.active { background: var(--bg3); }
   .step.done { opacity: 0.6; }
   .step.err { background: var(--red-soft); }
-
-  .step-icon {
-    font-size: 0.9rem;
-    width: 20px;
-    text-align: center;
-    flex-shrink: 0;
-    font-family: var(--mono);
-  }
+  .step-icon { width: 1.1rem; text-align: center; font-family: var(--mono); flex-shrink: 0; }
   .spinner {
-    width: 16px; height: 16px;
-    border: 2px solid var(--border2);
-    border-top-color: var(--accent);
-    border-radius: 50%;
+    width: 1.1rem; height: 1.1rem; flex-shrink: 0;
+    border: 2px solid var(--border2); border-top-color: var(--accent); border-radius: 50%;
     animation: spin 0.7s linear infinite;
-    flex-shrink: 0;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  .progress-bar-wrap {
-    height: 3px;
-    background: var(--border);
-    border-radius: 2px;
-    overflow: hidden;
+  .error-box {
+    display: none;
+    padding: 0.7rem 0.8rem;
+    background: var(--red-soft);
+    border: 1px solid var(--red-border);
+    border-radius: var(--radius);
+    color: var(--red);
+    font: 0.85rem var(--mono);
+    -webkit-user-select: text; user-select: text;
   }
-  .progress-bar {
-    height: 100%;
-    background: var(--accent);
-    border-radius: 2px;
-    width: 0%;
-    transition: width 0.5s ease;
+  .error-box.show { display: block; }
+
+  /* ─── Obszar wyniku ─── */
+  .content {
+    grid-area: content;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
   }
 
-  /* Tab output */
-  .tab-output { display: none; flex-direction: column; gap: 1.25rem; }
-  .tab-output.show { display: flex; }
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1.2rem;
+    padding: 2rem;
+    overflow-y: auto;
+  }
+  .empty-drop {
+    width: min(34rem, 100%);
+    padding: 3rem 2rem;
+    border: 1px dashed var(--border2);
+    border-radius: 10px;
+    text-align: center;
+  }
+  .empty-icon { font-size: 2rem; color: var(--accent); margin-bottom: 0.8rem; }
+  .empty-title { font-size: 1.15rem; font-weight: 500; }
+  .empty-sub { margin-top: 0.4rem; color: var(--text3); }
+  .empty-foot { font: 0.78rem var(--mono); color: var(--text3); }
 
-  .tab-meta {
+  /* Wynik każdego trybu ma własny obszar — przełączenie zakładki nie kasuje drugiego */
+  .tab-output { display: none; flex: 1; flex-direction: column; min-height: 0; }
+  .content:not(.vocal) #tabOutput.show, .content.vocal #splitOutput.show { display: flex; }
+
+  .result-bar {
     display: flex;
     align-items: center;
-    gap: 1rem;
+    gap: 0.8rem;
     flex-wrap: wrap;
+    padding: 0.7rem 1.1rem;
+    border-bottom: 1px solid var(--border);
   }
+  .tab-meta { display: flex; gap: 0.4rem; flex-wrap: wrap; flex: 1; }
   .meta-pill {
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    padding: 3px 9px;
+    font: 0.78rem var(--mono);
+    padding: 0.15rem 0.55rem;
     border-radius: 20px;
     background: var(--bg3);
     border: 1px solid var(--border);
     color: var(--text2);
+    white-space: nowrap;
   }
   .meta-pill.hi { border-color: var(--accent); color: var(--accent); }
-
-  .tab-scroll {
+  .meta-pill.warn { border-color: var(--red); color: var(--red); }
+  button.meta-pill { cursor: pointer; }
+  button.meta-pill:hover { background: var(--bg2); }
+  .action-row { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+  .menu-wrap { position: relative; }
+  .menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: calc(100% + 0.3rem);
+    z-index: 5;
+    flex-direction: column;
+    min-width: 14rem;
+    padding: 0.3rem;
     background: var(--bg2);
+    border: 1px solid var(--border2);
+    border-radius: var(--radius);
+    box-shadow: 0 6px 22px rgba(0,0,0,0.35);
+  }
+  .menu.show { display: flex; }
+  .menu-item {
+    background: none;
+    border: none;
+    border-radius: 4px;
+    padding: 0.4rem 0.7rem;
+    text-align: left;
+    font: 0.9rem var(--sans);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .menu-item:hover { background: var(--accent); color: var(--btn-text-on-accent); }
+
+  .tab-view {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-gutter: stable;   /* szerokość SVG nie skacze, gdy pojawia się pasek przewijania */
+    padding: 1.2rem 1.4rem 1.6rem;
+    background: var(--bg2);
+  }
+  .tab-view svg { display: block; }
+  .tab-view pre { font: 0.9rem/1.8 var(--mono); white-space: pre; overflow-x: auto; }
+
+  /* Tryb „Wokal + Instrumental”: odtwarzacze zajmują obszar wyniku */
+  .output-players { display: flex; flex-direction: column; gap: 1.1rem; padding: 1.4rem; }
+
+  /* Kontrolka segmentowa (widok zapisu, ścieżka odtwarzacza) */
+  .seg {
+    display: flex;
+    padding: 0.15rem;
+    gap: 0.15rem;
+    background: var(--bg3);
     border: 1px solid var(--border);
     border-radius: var(--radius);
-    overflow-x: auto;
-    padding: 1.5rem;
   }
-
-  .tab-pre {
-    font-family: var(--mono);
-    font-size: 0.82rem;
-    line-height: 1.8;
-    color: var(--text);
-    white-space: pre;
-    tab-size: 2;
-  }
-
-  .tab-pre .string-label { color: var(--text3); }
-  .tab-pre .fret { color: var(--accent); }
-  .tab-pre .open { color: var(--accent2); }
-  .tab-pre .bar { color: var(--border2); }
-
-  .action-row {
-    display: flex;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-  }
-
-  .action-btn {
-    background: var(--bg3);
-    border: 1px solid var(--border2);
-    border-radius: 7px;
+  .seg button {
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 0.22rem 0.65rem;
+    font: 500 0.82rem var(--sans);
     color: var(--text2);
-    font-family: var(--mono);
-    font-size: 0.75rem;
-    padding: 0.5rem 1rem;
-    cursor: pointer;
-    transition: border-color 0.15s, color 0.15s;
+    white-space: nowrap;
   }
-  .action-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .seg button:hover:not(:disabled) { color: var(--text); }
+  .seg button.active { background: var(--bg); color: var(--accent); box-shadow: 0 0 0 1px var(--border2); }
+  .seg button:disabled { opacity: 0.35; }
 
-  /* Error */
-  .error-box {
-    display: none;
-    background: var(--red-soft);
-    border: 1px solid var(--red-border);
-    border-radius: var(--radius);
-    padding: 1rem 1.25rem;
-    font-size: 0.85rem;
-    color: var(--red);
-    font-family: var(--mono);
-  }
-  .error-box.show { display: block; }
-
-  /* Audio player */
-  .audio-player {
-    display: none;
-    flex-direction: column;
-    gap: 0.5rem;
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 1rem 1.25rem;
-    margin-top: 0.75rem;
-  }
-  .audio-player.show { display: flex; }
-  .audio-player-label {
-    font-family: var(--mono);
-    font-size: 0.72rem;
-    color: var(--text3);
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-  }
-  .audio-player audio {
-    width: 100%;
-    height: 40px;
-    border-radius: 6px;
-    outline: none;
-    filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9);
-  }
-  .output-players {
+  /* Odtwarzacz pod zapisem */
+  .player {
     display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-  }
-
-  /* Metronome */
-  .metronome-card {
-    display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: 1.25rem;
+    flex-wrap: wrap;
+    gap: 0.5rem 0.9rem;
+    padding: 0.55rem 1.1rem;
+    border-top: 1px solid var(--border);
   }
-  .metro-bpm-row {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
+  .play-btn {
+    width: 2.3rem; height: 2.3rem; flex-shrink: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: var(--accent); color: var(--btn-text-on-accent);
+    border: none; border-radius: 50%;
+  }
+  .play-btn svg { width: 0.95rem; height: 0.95rem; fill: currentColor; }
+  .play-btn:hover { opacity: 0.88; }
+  .play-time { font: 0.8rem var(--mono); color: var(--text2); min-width: 6.6rem; }
+  .seek { flex: 1; min-width: 8rem; }
+  .player-label { display: flex; align-items: center; gap: 0.45rem; font: 0.75rem var(--mono); color: var(--text3); text-transform: uppercase; letter-spacing: 0.06em; }
+  .player .checkbox-row { font-size: 0.85rem; }
+  .loop-ctl { display: flex; align-items: center; gap: 0.2rem; }
+  .loop-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
+  /* Tabulatura (SVG) — kolory z motywu */
+  .t-line { stroke: var(--text3); stroke-width: 1; }
+  .t-bar { stroke: var(--text2); stroke-width: 1; }
+  .t-bar-end { stroke: var(--text2); stroke-width: 3; }
+  .t-knock { fill: var(--bg2); }
+  .t-fret { fill: var(--text); font-family: var(--sans); font-weight: 600; }
+  .t-fret.t-out, .t-cont.t-out { fill: var(--red); }
+  .t-hdr { fill: var(--text2); font-family: var(--sans); font-style: italic; }
+  .t-clef { fill: var(--text3); font-family: var(--sans); font-weight: 700; }
+  .t-name { fill: var(--text3); font-family: var(--mono); }
+  .t-num { fill: var(--text3); font-family: var(--mono); }
+  .t-ts { fill: var(--text); font-family: var(--sans); font-weight: 700; }
+  .t-stem { stroke: var(--text2); stroke-width: 1.2; }
+  .t-beam { fill: var(--text2); }
+  .t-dot { fill: var(--text2); }
+  .t-rest { fill: var(--text2); }
+  .t-rest-s { stroke: var(--text2); stroke-width: 1.2; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .t-trip { fill: var(--text2); font-family: var(--sans); font-style: italic; }
+  .t-cont { fill: var(--text2); font-family: var(--sans); font-weight: 600; }
+
+  /* Pięciolinia */
+  .s-line { stroke: var(--text3); stroke-width: 1; }
+  .s-ledger { stroke: var(--text2); stroke-width: 1.2; }
+  .s-head, .s-beam, .s-flag, .s-acc, .s-clef, .s-dot, .s-tie { fill: var(--text); }
+  .s-stem { stroke: var(--text); }
+  .s-acc-s { stroke: var(--text); fill: none; }
+  .s-rests .t-rest { fill: var(--text); }
+  .s-rests .t-rest-s { stroke: var(--text); }
+
+  /* Odtwarzanie: kursor, grana nuta, pętla */
+  .tab-view svg { cursor: default; }
+  .p-cursor { stroke: var(--play); stroke-width: 2; stroke-linecap: round; }
+  .p-loop { fill: var(--accent); opacity: 0.13; }
+  .t-fret.playing, .t-cont.playing, .s-head.playing { fill: var(--play); }
+
+  /* Upuszczanie pliku na całe okno */
+  .drop-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    align-items: center;
     justify-content: center;
-  }
-  .metro-bpm-input {
-    width: 100px;
-    text-align: center;
-    font-size: 2rem;
-    font-weight: 700;
-    font-family: var(--mono);
-    background: var(--bg3);
-    border: 1px solid var(--border2);
-    border-radius: 6px;
+    background: rgba(0,0,0,0.35);
+    border: 3px dashed var(--accent);
     color: var(--text);
-    padding: 0.4rem 0.5rem;
-    outline: none;
-    transition: border-color 0.15s;
+    font-size: 1.3rem;
+    pointer-events: none;
   }
-  .metro-bpm-input:focus { border-color: var(--accent); }
-  .metro-bpm-input::-webkit-inner-spin-button,
-  .metro-bpm-input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+  .drop-overlay.show { display: flex; }
+
+  /* ─── Pasek metronomu ─── */
+  .transport {
+    grid-area: transport;
+    display: flex;
+    align-items: center;
+    gap: 0.9rem;
+    height: 3.8rem;
+    padding: 0 1.1rem;
+    background: var(--bg2);
+    border-top: 1px solid var(--border);
+    overflow-x: auto;
+    white-space: nowrap;
   }
-  .metro-bpm-input { -moz-appearance: textfield; }
-  .metro-bpm-label {
-    font-family: var(--mono);
-    font-size: 0.85rem;
-    color: var(--text3);
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-  }
+  .transport-title { font: 0.72rem var(--mono); color: var(--text3); letter-spacing: 0.1em; text-transform: uppercase; }
+  .transport .sep { width: 1px; height: 1.8rem; background: var(--border); }
   .metro-beat-indicator {
-    width: 48px;
-    height: 48px;
+    width: 1.3rem; height: 1.3rem; flex-shrink: 0;
     border-radius: 50%;
     background: var(--bg3);
     border: 2px solid var(--border2);
     transition: background 0.05s, border-color 0.05s, box-shadow 0.05s;
   }
-  .metro-beat-indicator.beat {
-    background: var(--accent);
-    border-color: var(--accent);
-    box-shadow: 0 0 16px var(--accent-glow-strong);
-  }
-  .metro-controls {
-    display: flex;
-    gap: 0.75rem;
-  }
-  .metro-btn {
-    min-width: 110px;
-    text-align: center;
-  }
-  .metro-btn.active {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
-  .metro-row {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
-  .metro-label {
-    font-family: var(--mono);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text3);
-    font-size: 0.8rem;
-  }
-  .metro-select {
-    background: var(--bg3);
-    color: var(--text);
-    border: 1px solid var(--border2);
-    border-radius: 6px;
-    padding: 0.4rem 0.7rem;
-    font-family: inherit;
-    outline: none;
-    transition: border-color 0.15s;
-  }
-  .metro-select:focus { border-color: var(--accent); }
-  .metro-accents {
-    display: flex;
-    gap: 0.4rem;
-    flex-wrap: wrap;
-    justify-content: center;
-  }
+  .metro-beat-indicator.beat { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 10px var(--accent-glow-strong); }
+  .metro-beat-indicator.beat-accent { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 18px var(--accent); }
+  .metro-bpm-input { width: 4.6rem !important; text-align: center; font: 700 1.05rem var(--mono) !important; -moz-appearance: textfield; }
+  .metro-bpm-input::-webkit-inner-spin-button, .metro-bpm-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  .metro-bpm-label, .metro-label { font: 0.78rem var(--mono); color: var(--text3); text-transform: uppercase; letter-spacing: 0.06em; }
+  .metro-select { width: auto !important; }
+  .metro-btn { min-width: 5.5rem; text-align: center; }
+  .metro-btn.active { border-color: var(--accent); color: var(--accent); }
+  .metro-accents { display: flex; gap: 0.3rem; }
   .metro-accent-btn {
-    width: 36px;
-    height: 36px;
+    width: 1.7rem; height: 1.7rem;
     border-radius: 50%;
     background: var(--bg3);
     border: 1px solid var(--border2);
     color: var(--text2);
-    font-family: var(--mono);
-    font-weight: 700;
-    cursor: pointer;
-    transition: all 0.1s;
+    font: 700 0.75rem var(--mono);
   }
   .metro-accent-btn:hover { border-color: var(--accent); }
-  .metro-accent-btn.accented {
-    background: var(--accent);
-    color: #000;
-    border-color: var(--accent);
-  }
-  .metro-beat-indicator.beat-accent {
-    background: var(--accent);
-    border-color: var(--accent);
-    box-shadow: 0 0 28px var(--accent);
-  }
+  .metro-accent-btn.accented { background: var(--accent); color: var(--btn-text-on-accent); border-color: var(--accent); }
 
-  /* Instructions panel */
-  .instructions {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-  }
-  .instructions-header {
-    padding: 0.85rem 1.25rem;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.8rem;
-    color: var(--text2);
-    font-weight: 500;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    cursor: pointer;
-    user-select: none;
-  }
-  .instructions-header:hover { color: var(--text); }
-  .instructions-body {
-    padding: 1.25rem;
-    display: none;
-  }
+  /* Instrukcja uruchomienia (tylko przy otwarciu pliku HTML bez serwera) */
+  .instructions { width: min(34rem, 100%); background: var(--bg2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+  .instructions-header { padding: 0.7rem 1rem; display: flex; gap: 0.5rem; align-items: center; color: var(--text2); }
+  .instructions-body { padding: 0 1rem 1rem; display: none; }
   .instructions-body.show { display: block; }
-
-  /* Collapsible settings */
-  .settings-collapse {
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    overflow: hidden;
-    margin-bottom: 1.5rem;
-  }
-  .settings-header {
-    padding: 0.85rem 1.25rem;
-    font-size: 0.7rem;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: var(--text2);
-    font-family: var(--mono);
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    cursor: pointer;
-    user-select: none;
-    border-bottom: 1px solid transparent;
-    transition: border-color 0.15s, color 0.15s;
-  }
-  .settings-header:hover { color: var(--text); }
-  .settings-body {
-    padding: 1.25rem;
-    display: none;
-  }
-  .settings-body.show { display: block; }
-  .settings-collapse:has(.settings-body.show) .settings-header { border-bottom-color: var(--border); }
-
-  .code-block {
-    background: var(--bg3);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.75rem 1rem;
-    font-family: var(--mono);
-    font-size: 0.78rem;
-    color: var(--accent2);
-    margin: 0.6rem 0 1rem;
-    overflow-x: auto;
-    white-space: pre;
-  }
-
-  .inst-step {
-    font-size: 0.82rem;
-    color: var(--text2);
-    line-height: 1.7;
-    margin-bottom: 0.3rem;
-  }
+  .code-block { background: var(--bg3); border: 1px solid var(--border); border-radius: 5px; padding: 0.6rem 0.8rem; font: 0.82rem var(--mono); color: var(--accent2); margin: 0.5rem 0 0.8rem; white-space: pre; overflow-x: auto; }
+  .inst-step { font-size: 0.9rem; color: var(--text2); line-height: 1.7; }
   .inst-step strong { color: var(--accent); font-weight: 500; }
 
-  /* Language switcher */
-  .lang-switch {
-    display: flex;
-    gap: 0;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    overflow: hidden;
-    margin-left: 1rem;
-  }
-  .lang-btn {
-    background: transparent;
-    border: none;
-    padding: 0.35rem 0.7rem;
-    font: 0.7rem var(--mono);
-    color: var(--text3);
-    cursor: pointer;
-    transition: all 0.15s;
-  }
-  .lang-btn.active {
-    background: var(--bg3);
-    color: var(--accent);
-  }
-  .lang-btn:hover:not(.active) { color: var(--text2); }
-
-  /* Theme switcher */
-  .theme-switch {
-    display: flex;
-    gap: 0;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    overflow: hidden;
-    margin-left: 1rem;
-  }
-  .theme-btn {
-    background: transparent;
-    border: none;
-    padding: 0.35rem 0.6rem;
-    font: 0.85rem var(--mono);
-    color: var(--text3);
-    cursor: pointer;
-    transition: all 0.15s;
-    line-height: 1;
-  }
-  .theme-btn.active {
-    background: var(--bg3);
-    color: var(--accent);
-  }
-  .theme-btn:hover:not(.active) { color: var(--text2); }
-
-  /* Mode tabs */
-  .mode-tabs {
-    display: flex;
-    gap: 0.4rem;
-    margin-bottom: 1.5rem;
-    padding: 0.3rem;
-    background: var(--bg2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  .mode-tab {
-    flex: 1;
-    background: transparent;
-    border: none;
-    padding: 0.85rem 1rem;
-    font: 0.82rem/1.3 var(--sans);
-    color: var(--text2);
-    cursor: pointer;
-    border-radius: 7px;
-    transition: all 0.15s;
-    text-align: left;
-  }
-  .mode-tab:hover { color: var(--text); background: var(--bg3); }
-  .mode-tab.active {
-    background: var(--bg3);
-    color: var(--text);
-    box-shadow: inset 0 0 0 1px var(--border2);
-  }
-  .mode-tab .mode-title {
-    display: block;
-    font-weight: 500;
-    color: var(--text);
-    margin-bottom: 0.15rem;
-  }
-  .mode-tab.active .mode-title { color: var(--accent); }
-  .mode-tab .mode-desc {
-    font-size: 0.7rem;
-    color: var(--text3);
-  }
-
-  /* Slider */
-  .slider {
-    -webkit-appearance: none;
-    appearance: none;
-    width: 100%;
-    height: 4px;
-    background: var(--bg3);
-    border: none;
-    border-radius: 2px;
-    outline: none;
-    cursor: pointer;
-    padding: 0;
-  }
-  .slider::-webkit-slider-thumb {
-    -webkit-appearance: none;
-    width: 16px; height: 16px;
-    border-radius: 50%;
-    background: var(--accent);
-    cursor: pointer;
-    border: 2px solid var(--bg);
-  }
-  .slider::-moz-range-thumb {
-    width: 14px; height: 14px;
-    border-radius: 50%;
-    background: var(--accent);
-    cursor: pointer;
-    border: 2px solid var(--bg);
-  }
-
-  /* Checkbox */
-  .checkbox-row {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    font-size: 0.84rem;
-    color: var(--text2);
-    cursor: pointer;
-    user-select: none;
-  }
-  .checkbox-row input { display: none; }
-  .checkmark {
-    width: 18px; height: 18px;
-    border: 1px solid var(--border2);
-    border-radius: 4px;
-    background: var(--bg3);
-    flex-shrink: 0;
-    display: flex; align-items: center; justify-content: center;
-    transition: background 0.15s, border-color 0.15s;
-    font-size: 0.7rem;
-  }
-  .checkbox-row input:checked + .checkmark {
-    background: var(--accent);
-    border-color: var(--accent);
-  }
-  .checkbox-row input:checked + .checkmark::after {
-    content: '✓';
-    color: var(--bg);
-    font-weight: 700;
-  }
-
-  footer {
-    margin-top: auto;
-    padding: 1.5rem;
-    font-size: 0.72rem;
-    color: var(--text3);
-    font-family: var(--mono);
-    text-align: center;
+  /* ─── Wąskie okno przeglądarki (telefon, tablet): układ pionowy z przewijaniem ─── */
+  @media (max-width: 899px) {
+    body { overflow: auto; }
+    .app {
+      height: auto;
+      min-height: 100vh;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto auto auto auto;
+      grid-template-areas: "toolbar" "sidebar" "content" "transport";
+    }
+    .toolbar { flex-wrap: wrap; height: auto; padding: 0.6rem 1rem; }
+    .badge { display: none; }
+    .sidebar { overflow: visible; border-right: none; border-bottom: 1px solid var(--border); }
+    .run-area { margin-top: 0; }
+    .library { flex: none; }
+    .lib-list { max-height: 18rem; }
+    .content { min-height: 60vh; }
+    .tab-view { overflow: visible; }
+    .transport { height: auto; flex-wrap: wrap; padding: 0.7rem 1rem; white-space: normal; }
   }
 </style>
 </head>
 <body>
 
-<header>
-  <div class="logo">Bass<span>/</span>Lift</div>
-  <div class="tagline" data-i18n="tagline">Audio → Bass → Tab</div>
-  <div class="badge">EXPERIMENTAL</div>
-  <div class="theme-switch">
-    <button class="theme-btn active" data-theme="dark" title="Dark">●</button>
-    <button class="theme-btn" data-theme="light" title="Light">○</button>
-  </div>
-  <div class="lang-switch">
-    <button class="lang-btn active" data-lang="pl">PL</button>
-    <button class="lang-btn" data-lang="en">EN</button>
-  </div>
-</header>
+<div class="app">
 
-<main>
+  <header class="toolbar">
+    <div class="logo">Bass<span>/</span>Lift</div>
+    <div class="mode-tabs" role="tablist">
+      <button class="mode-tab active" data-mode="bass"><span class="mode-title" data-i18n="mode_bass_title">Bas → Tabulatura</span></button>
+      <button class="mode-tab" data-mode="vocal"><span class="mode-title" data-i18n="mode_vocal_title">Wokal + Instrumental</span></button>
+    </div>
+    <div class="spacer"></div>
+    <div class="badge">EXPERIMENTAL</div>
+    <div class="seg-switch theme-switch">
+      <button class="theme-btn active" data-theme="dark" title="Dark">●</button>
+      <button class="theme-btn" data-theme="light" title="Light">○</button>
+    </div>
+    <div class="seg-switch lang-switch">
+      <button class="lang-btn active" data-lang="pl">PL</button>
+      <button class="lang-btn" data-lang="en">EN</button>
+    </div>
+  </header>
 
-  <!-- Mode tabs -->
-  <div class="mode-tabs" role="tablist">
-    <button class="mode-tab active" data-mode="bass">
-      <span class="mode-title" data-i18n="mode_bass_title">Bass → Tabulatura</span>
-      <span class="mode-desc" data-i18n="mode_bass_desc">Ekstrakcja basu, transkrypcja, MIDI</span>
-    </button>
-    <button class="mode-tab" data-mode="vocal">
-      <span class="mode-title" data-i18n="mode_vocal_title">Wokal + Instrumental</span>
-      <span class="mode-desc" data-i18n="mode_vocal_desc">Rozdziel piosenkę na 2 ścieżki WAV</span>
-    </button>
-  </div>
-
-  <!-- Upload -->
-  <div>
-    <div class="section-label" data-i18n="sec_upload">01 — Plik audio</div>
-    <div class="upload-area" id="uploadArea">
-      <input type="file" id="fileInput" accept="audio/*" />
-      <div class="upload-icon">♪</div>
-      <div class="upload-title" data-i18n="upload_title">Upuść plik audio tutaj</div>
-      <div class="upload-sub" data-i18n="upload_sub">MP3, WAV, FLAC, OGG · max 50 MB</div>
-    </div>
-    <div class="file-chosen" id="fileChosen">
-      <div class="file-icon">🎵</div>
-      <div>
-        <div class="file-name" id="fileName">—</div>
-        <div class="file-size" id="fileSize">—</div>
-      </div>
-      <button class="file-remove" id="fileRemove" title="Usuń">✕</button>
-    </div>
-    <div class="audio-player" id="inputPlayer">
-      <div class="audio-player-label" data-i18n="player_input">Podgląd pliku wejściowego</div>
-      <audio controls id="inputAudio" preload="metadata"></audio>
-    </div>
-  </div>
-
-  <!-- Settings -->
-  <div class="settings-collapse">
-    <div class="settings-header" id="settingsToggle">
-      <span data-i18n="sec_settings">02 — Ustawienia</span>
-      <span id="settingsArrow" style="margin-left:auto">▼</span>
-    </div>
-    <div class="settings-body" id="settingsBody">
-    <div class="settings-grid">
-      <div class="setting-card">
-        <div class="setting-name" data-i18n="set_model">Model separacji (Demucs)</div>
-        <select id="demucsModel">
-          <option value="bs_roformer_sw" selected data-i18n="model_roformer">BS-RoFormer SW (najcelniejszy)</option>
-          <option value="htdemucs" data-i18n="model_htdemucs">htdemucs (szybki)</option>
-          <option value="htdemucs_ft" data-i18n="model_htdemucs_ft">htdemucs_ft (fine-tuned)</option>
-          <option value="mdx_extra" data-i18n="model_mdx">mdx_extra (wolniejszy)</option>
-        </select>
-      </div>
-      <div class="setting-card mode-bass-only">
-        <div class="setting-name" data-i18n="set_engine">Silnik transkrypcji</div>
-        <select id="transcriptionEngine">
-          <option value="crepe" data-i18n="engine_crepe">CREPE neural (celny, zalecany)</option>
-          <option value="pyin" data-i18n="engine_pyin">librosa pyin (szybszy)</option>
-        </select>
-      </div>
-      <div class="setting-card mode-bass-only">
-        <div class="setting-name"><span data-i18n="set_threshold">Próg pewności detekcji</span>: <span id="thresholdVal">40</span></div>
-        <input type="range" id="noteThreshold" value="40" min="0" max="127" class="slider" />
-        <div style="font-size:0.68rem;color:var(--text3);margin-top:0.4rem;display:flex;justify-content:space-between"><span data-i18n="set_threshold_low">← więcej nut</span><span data-i18n="set_threshold_high">tylko pewne →</span></div>
-      </div>
-      <div class="setting-card mode-bass-only">
-        <div class="setting-name" data-i18n="set_tuning">Strój basu</div>
-        <div class="tuning-row">
-          <span class="tuning-label">E:</span><input type="text" id="t1" value="E" />
-          <span class="tuning-label">A:</span><input type="text" id="t2" value="A" />
-          <span class="tuning-label">D:</span><input type="text" id="t3" value="D" />
-          <span class="tuning-label">G:</span><input type="text" id="t4" value="G" />
+  <aside class="sidebar">
+    <section>
+      <div class="section-label" data-i18n="sec_upload">Plik</div>
+      <div class="upload-area" id="uploadArea">
+        <input type="file" id="fileInput" accept="audio/*" />
+        <div class="upload-icon">♪</div>
+        <div>
+          <div class="upload-title" data-i18n="upload_title">Wybierz plik audio</div>
+          <div class="upload-sub" data-i18n="upload_sub">MP3, WAV, FLAC, OGG, M4A</div>
         </div>
       </div>
-      <div class="setting-card mode-bass-only">
-        <label class="checkbox-row">
-          <input type="checkbox" id="exportMidi" />
-          <span class="checkmark"></span>
-          <span data-i18n="set_export_midi">Eksportuj MIDI</span>
+      <div class="file-chosen" id="fileChosen">
+        <div class="file-icon">♪</div>
+        <div class="file-info">
+          <div class="file-name" id="fileName">—</div>
+          <div class="file-size" id="fileSize">—</div>
+        </div>
+        <button class="file-remove" id="fileRemove" title="Usuń">✕</button>
+      </div>
+      <div class="audio-player" id="inputPlayer">
+        <audio controls id="inputAudio" preload="metadata"></audio>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-label" data-i18n="sec_settings">Ustawienia</div>
+      <div class="form">
+        <label class="form-row">
+          <span data-i18n="set_model">Separacja</span>
+          <select id="demucsModel">
+            <option value="bs_roformer_sw" selected data-i18n="model_roformer">BS-RoFormer SW (najcelniejszy)</option>
+            <option value="htdemucs" data-i18n="model_htdemucs">htdemucs (szybki)</option>
+            <option value="htdemucs_ft" data-i18n="model_htdemucs_ft">htdemucs_ft (fine-tuned)</option>
+            <option value="mdx_extra" data-i18n="model_mdx">mdx_extra (wolniejszy)</option>
+          </select>
         </label>
-        <label class="checkbox-row" style="margin-top:0.7rem">
-          <input type="checkbox" id="exportBass" />
-          <span class="checkmark"></span>
-          <span data-i18n="set_export_bass">Pobierz izolowany bas (WAV)</span>
+        <label class="form-row mode-bass-only">
+          <span data-i18n="set_engine">Silnik</span>
+          <select id="transcriptionEngine">
+            <option value="crepe" data-i18n="engine_crepe">CREPE neural (celny, zalecany)</option>
+            <option value="pyin" data-i18n="engine_pyin">librosa pyin (szybszy)</option>
+          </select>
+        </label>
+        <div class="form-row mode-bass-only">
+          <span data-i18n="set_threshold">Próg pewności</span>
+          <div class="slider-row">
+            <input type="range" id="noteThreshold" value="40" min="0" max="127" class="slider" />
+            <span class="value" id="thresholdVal">40</span>
+          </div>
+          <div class="form-hint"><span data-i18n="set_threshold_low">← więcej nut</span><span data-i18n="set_threshold_high">tylko pewne →</span></div>
+        </div>
+        <div class="form-row mode-bass-only">
+          <span data-i18n="set_tuning">Strój</span>
+          <select id="tuningPreset" data-i18n-title="tuning_hint"></select>
+          <div class="tuning-row" id="tuningStrings"></div>
+        </div>
+        <label class="form-row mode-bass-only">
+          <span data-i18n="set_quantize">Siatka</span>
+          <select id="quantizeMode">
+            <option value="auto" selected data-i18n="quant_auto">Auto (1/16 lub triole)</option>
+            <option value="8" data-i18n="quant_8">1/8 (ósemki)</option>
+            <option value="8t" data-i18n="quant_8t">1/8T (triole ósemkowe)</option>
+            <option value="16" data-i18n="quant_16">1/16 (szesnastki)</option>
+            <option value="16t" data-i18n="quant_16t">1/16T (triole szesnastkowe)</option>
+          </select>
+        </label>
+        <div class="form-row mode-bass-only">
+          <span data-i18n="set_export">Eksport</span>
+          <div class="checks">
+            <label class="checkbox-row"><input type="checkbox" id="exportMidi" /><span class="checkmark"></span><span data-i18n="set_export_midi">MIDI</span></label>
+            <label class="checkbox-row"><input type="checkbox" id="exportBass" /><span class="checkmark"></span><span data-i18n="set_export_bass">Izolowany bas (WAV)</span></label>
+          </div>
+        </div>
+        <label class="form-row mode-vocal-only" style="display:none">
+          <span data-i18n="set_stem">Co wyciągnąć</span>
+          <select id="stemSelect">
+            <option value="vocals" data-i18n="stem_vocals">Wokal (i instrumental)</option>
+            <option value="drums" data-i18n="stem_drums">Perkusja (i reszta)</option>
+            <option value="bass" data-i18n="stem_bass">Bas (i reszta)</option>
+            <option value="other" data-i18n="stem_other">Inne (i reszta)</option>
+          </select>
         </label>
       </div>
-      <div class="setting-card mode-bass-only">
-        <div class="setting-name" data-i18n="set_quantize">Siatka kwantyzacji</div>
-        <select id="quantizeMode">
-          <option value="auto" selected data-i18n="quant_auto">Auto (1/16 lub triole)</option>
-          <option value="8" data-i18n="quant_8">1/8 (ósemki)</option>
-          <option value="8t" data-i18n="quant_8t">1/8T (triole ósemkowe)</option>
-          <option value="16" data-i18n="quant_16">1/16 (szesnastki)</option>
-          <option value="16t" data-i18n="quant_16t">1/16T (triole szesnastkowe)</option>
-        </select>
-      </div>
-      <div class="setting-card mode-vocal-only" style="display:none">
-        <div class="setting-name" data-i18n="set_stem">Co wyciągnąć</div>
-        <select id="stemSelect">
-          <option value="vocals" data-i18n="stem_vocals">Wokal (i instrumental)</option>
-          <option value="drums" data-i18n="stem_drums">Perkusja (i reszta)</option>
-          <option value="bass" data-i18n="stem_bass">Bas (i reszta)</option>
-          <option value="other" data-i18n="stem_other">Inne (i reszta)</option>
-        </select>
-      </div>
-    </div>
-    </div>
-  </div>
+    </section>
 
-  <!-- Backend -->
-  <div id="backendSection">
-    <div class="section-label" data-i18n="sec_backend">03 — Połączenie z backendem</div>
-    <div class="backend-status">
-      <div class="status-dot" id="statusDot"></div>
-      <span class="status-text" id="statusText" data-i18n="status_idle">Nie sprawdzono</span>
-      <input class="backend-url-input" id="backendUrl" value="http://localhost:8000" />
-      <button class="check-btn" id="checkBtn" data-i18n="btn_check">Sprawdź</button>
-    </div>
-  </div>
-
-  <!-- Error -->
-  <div class="error-box" id="errorBox"></div>
-
-  <!-- Run -->
-  <button class="run-btn" id="runBtn" disabled data-i18n="btn_run_bass">▶ Uruchom ekstrakcję</button>
-
-  <!-- Progress -->
-  <div class="progress-area" id="progressArea">
-    <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
-    <div class="step-list" id="stepList"></div>
-  </div>
-
-  <!-- Tab output -->
-  <div class="tab-output" id="tabOutput">
-    <div class="tab-meta" id="tabMeta"></div>
-    <div class="tab-scroll mode-bass-only">
-      <pre class="tab-pre" id="tabPre"></pre>
-    </div>
-    <div class="output-players">
-      <div class="audio-player" id="outputPlayerBass">
-        <div class="audio-player-label" data-i18n="player_bass">Izolowany bas</div>
-        <audio controls id="outputAudioBass" preload="metadata"></audio>
+    <section class="library mode-bass-only" id="librarySection">
+      <div class="section-label lib-head">
+        <span data-i18n="sec_library">Biblioteka</span>
+        <span class="lib-usage"><span id="libUsed"></span>
+          <select class="lib-limit" id="libLimit" data-i18n-title="lib_limit_title">
+            <option value="1">1 GB</option><option value="3">3 GB</option><option value="5">5 GB</option>
+            <option value="10">10 GB</option><option value="20">20 GB</option><option value="50">50 GB</option>
+          </select>
+        </span>
       </div>
-      <div class="audio-player" id="outputPlayerTarget">
-        <div class="audio-player-label" id="outputTargetLabel">—</div>
-        <audio controls id="outputAudioTarget" preload="metadata"></audio>
+      <input type="search" class="lib-filter" id="libFilter" data-i18n-placeholder="lib_filter" style="display:none" />
+      <div class="lib-list" id="libList"></div>
+    </section>
+
+    <section id="backendSection">
+      <div class="section-label" data-i18n="sec_backend">Serwer</div>
+      <div class="backend-status">
+        <div class="status-dot" id="statusDot"></div>
+        <span class="status-text" id="statusText" data-i18n="status_idle">Nie sprawdzono</span>
+        <input class="backend-url-input" id="backendUrl" value="http://localhost:8000" />
+        <button class="check-btn" id="checkBtn" data-i18n="btn_check">Sprawdź</button>
       </div>
-      <div class="audio-player" id="outputPlayerAccomp">
-        <div class="audio-player-label" id="outputAccompLabel">—</div>
-        <audio controls id="outputAudioAccomp" preload="metadata"></audio>
+    </section>
+
+    <div class="run-area">
+      <div class="error-box" id="errorBox"></div>
+      <button class="run-btn" id="runBtn" disabled data-i18n="btn_run_bass">▶ Uruchom ekstrakcję</button>
+      <div class="shortcut-hint" id="runHint"></div>
+      <div class="progress-area" id="progressArea">
+        <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
+        <div class="step-list" id="stepList"></div>
       </div>
     </div>
-    <div class="action-row">
-      <button class="action-btn mode-bass-only" id="copyBtn" data-i18n="btn_copy">Kopiuj tabulaturę</button>
-      <button class="action-btn mode-bass-only" id="downloadTabBtn" data-i18n="btn_download_tab">Pobierz .txt</button>
-      <button class="action-btn" id="downloadMidiBtn" style="display:none" data-i18n="btn_download_midi">Pobierz MIDI</button>
-      <button class="action-btn" id="downloadMusicXmlBtn" style="display:none" data-i18n="btn_download_musicxml">Pobierz MusicXML</button>
-      <button class="action-btn" id="downloadBassBtn" style="display:none" data-i18n="btn_download_bass">Pobierz bas (WAV)</button>
-      <button class="action-btn" id="downloadTargetBtn" style="display:none">Pobierz</button>
-      <button class="action-btn" id="downloadAccompBtn" style="display:none">Pobierz</button>
-    </div>
-  </div>
+  </aside>
 
-  <!-- Metronome -->
-  <div>
-    <div class="section-label" data-i18n="sec_metronome">04 — Metronom</div>
-    <div class="setting-card metronome-card">
-      <div class="metro-bpm-row">
-        <input type="number" id="metroBpm" min="30" max="300" value="120" class="metro-bpm-input" />
-        <span class="metro-bpm-label">BPM</span>
+  <main class="content" id="content">
+    <div class="empty-state" id="emptyState">
+      <div class="empty-drop">
+        <div class="empty-icon">♪</div>
+        <div class="empty-title" id="emptyTitle" data-i18n="empty_title">Upuść plik audio albo wybierz go w panelu obok</div>
+        <div class="empty-sub" id="emptySub" data-i18n="empty_sub">Tabulatura, MIDI i MusicXML pojawią się tutaj.</div>
       </div>
-      <div class="metro-row">
-        <label class="metro-label" data-i18n="metro_timbre">Barwa</label>
-        <select id="metroTimbre" class="metro-select">
-          <option value="beep" data-i18n="timbre_beep">Elektroniczny</option>
-          <option value="mechanical" data-i18n="timbre_mechanical">Klasyczny mechaniczny</option>
-          <option value="soft" data-i18n="timbre_soft">Subtelny</option>
-        </select>
-        <label class="metro-label" data-i18n="metro_meter">Metrum</label>
-        <select id="metroMeter" class="metro-select">
-          <option value="2/4">2/4</option>
-          <option value="3/4">3/4</option>
-          <option value="4/4" selected>4/4</option>
-          <option value="5/4">5/4</option>
-          <option value="6/8">6/8</option>
-          <option value="7/8">7/8</option>
-        </select>
-      </div>
-      <div class="metro-row">
-        <label class="metro-label" data-i18n="metro_accents">Akcenty</label>
-        <div class="metro-accents" id="metroAccents"></div>
-      </div>
-      <div class="metro-beat-indicator" id="metroBeatIndicator"></div>
-      <div class="metro-controls">
-        <button class="action-btn metro-btn" id="metroStartBtn" data-i18n="metro_start">Start</button>
-        <button class="action-btn metro-btn" id="metroTapBtn" data-i18n="metro_tap">Tap tempo</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Instructions -->
-  <div class="instructions" id="instructions">
-    <div class="instructions-header" id="instToggle">
-      <span style="color:var(--accent)">?</span> <span data-i18n="inst_header">Jak uruchomić BassLift</span>
-      <span id="instArrow" style="margin-left:auto">▼</span>
-    </div>
-    <div class="instructions-body" id="instBody">
-      <div class="inst-step"><strong data-i18n="inst_req">Wymagania:</strong> <span data-i18n="inst_req_desc">Python 3.10+, ok. 4 GB RAM</span></div>
-      <br>
-      <div class="inst-step"><strong>1. <span data-i18n="inst_step1">Uruchom dwuklikiem</span></strong></div>
-      <div class="code-block">macOS:    BassLift.command
+      <div class="instructions" id="instructions">
+        <div class="instructions-header" id="instToggle">
+          <span style="color:var(--accent)">?</span> <span data-i18n="inst_header">Jak uruchomić BassLift</span>
+          <span id="instArrow" style="margin-left:auto">▼</span>
+        </div>
+        <div class="instructions-body" id="instBody">
+          <div class="inst-step"><strong data-i18n="inst_req">Wymagania:</strong> <span data-i18n="inst_req_desc">Python 3.10+, ok. 4 GB RAM</span></div>
+          <br>
+          <div class="inst-step"><strong>1. <span data-i18n="inst_step1">Uruchom dwuklikiem</span></strong></div>
+          <div class="code-block">macOS:    BassLift.command
 Windows:  BassLift.bat
 terminal: python run.py</div>
-
-      <div class="inst-step"><strong>2. <span data-i18n="inst_step2">Aplikacja otworzy się w przeglądarce</span></strong> — <span data-i18n="inst_step2_desc">zamknięcie karty wyłącza serwer.</span></div>
-      <br>
-      <div class="inst-step" style="color:var(--text3)" data-i18n="inst_note">Pierwsze uruchomienie instaluje zależności (kilka minut), a pierwsza ekstrakcja pobiera model separacji (~700 MB).</div>
+          <div class="inst-step"><strong>2. <span data-i18n="inst_step2">Aplikacja otworzy się w przeglądarce</span></strong> — <span data-i18n="inst_step2_desc">zamknięcie karty wyłącza serwer.</span></div>
+          <br>
+          <div class="inst-step" style="color:var(--text3)" data-i18n="inst_note">Pierwsze uruchomienie instaluje zależności (kilka minut), a pierwsza ekstrakcja pobiera model separacji (~700 MB).</div>
+        </div>
+      </div>
+      <div class="empty-foot" data-i18n="footer">BassLift · działa lokalnie · dane nie opuszczają Twojego komputera</div>
     </div>
-  </div>
 
-</main>
+    <div class="tab-output" id="tabOutput">
+      <div class="result-bar">
+        <div class="tab-meta" id="tabMeta"></div>
+        <div class="seg" id="viewSwitch" role="tablist">
+          <button data-view="tab" class="active">TAB</button>
+          <button data-view="staff" data-i18n="view_staff">Nuty</button>
+          <button data-view="both" data-i18n="view_both">Nuty + TAB</button>
+        </div>
+        <div class="action-row">
+          <button class="action-btn" id="copyBtn" data-i18n="btn_copy">Kopiuj tabulaturę</button>
+          <div class="menu-wrap">
+            <button class="action-btn" id="saveMenuBtn"><span data-i18n="btn_save">Zapisz</span> ▾</button>
+            <div class="menu" id="saveMenu">
+              <button class="menu-item" id="downloadTabBtn" data-i18n="btn_download_tab">Tabulatura (.txt)</button>
+              <button class="menu-item" id="downloadMidiBtn" style="display:none" data-i18n="btn_download_midi">MIDI</button>
+              <button class="menu-item" id="downloadMusicXmlBtn" style="display:none" data-i18n="btn_download_musicxml">MusicXML (nuty)</button>
+              <button class="menu-item" id="downloadBassBtn" style="display:none" data-i18n="btn_download_bass">Izolowany bas (WAV)</button>
+              <button class="menu-item" id="downloadBackingBtn" style="display:none" data-i18n="btn_download_backing">Podkład bez basu (WAV)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="tab-view" id="tabView"></div>
+      <div class="player" id="player">
+        <button class="play-btn" id="playBtn" data-i18n-title="play_hint"></button>
+        <span class="play-time" id="playTime">0:00 / 0:00</span>
+        <input type="range" class="slider seek" id="seekBar" min="0" max="1" step="0.01" value="0" />
+        <div class="seg" id="trackSwitch">
+          <button data-track="mix" class="active" data-i18n="track_mix">Oryginał</button>
+          <button data-track="backing" data-i18n="track_backing">Bez basu</button>
+          <button data-track="bass" data-i18n="track_bass">Bas</button>
+        </div>
+        <label class="checkbox-row" data-i18n-title="synth_hint"><input type="checkbox" id="synthToggle" /><span class="checkmark"></span><span data-i18n="player_synth">Syntezator</span></label>
+        <label class="checkbox-row" data-i18n-title="click_hint"><input type="checkbox" id="clickToggle" /><span class="checkmark"></span><span data-i18n="player_click">Klik</span></label>
+        <label class="player-label"><span data-i18n="player_speed">Tempo</span>
+          <select id="speedSelect" class="metro-select">
+            <option value="0.5">50%</option><option value="0.6">60%</option><option value="0.7">70%</option>
+            <option value="0.75">75%</option><option value="0.8">80%</option><option value="0.85">85%</option>
+            <option value="0.9">90%</option><option value="1" selected>100%</option>
+            <option value="1.1">110%</option><option value="1.2">120%</option>
+          </select>
+        </label>
+        <div class="loop-ctl">
+          <button class="action-btn loop-btn" id="loopBtn" data-i18n-title="loop_hint">⟳ Pętla</button>
+          <button class="file-remove" id="loopClear" data-i18n-title="loop_clear" style="display:none">✕</button>
+        </div>
+        <audio id="playerAudio" preload="auto"></audio>
+      </div>
+    </div>
 
-<footer data-i18n="footer">BassLift · działa lokalnie · dane nie opuszczają Twojego komputera</footer>
+    <div class="tab-output" id="splitOutput">
+      <div class="result-bar">
+        <div class="tab-meta" id="splitMeta"></div>
+        <div class="action-row">
+          <button class="action-btn" id="downloadTargetBtn">Pobierz</button>
+          <button class="action-btn" id="downloadAccompBtn">Pobierz</button>
+        </div>
+      </div>
+      <div class="output-players">
+        <div class="audio-player show" id="outputPlayerTarget">
+          <div class="audio-player-label" id="outputTargetLabel">—</div>
+          <audio controls id="outputAudioTarget" preload="metadata"></audio>
+        </div>
+        <div class="audio-player show" id="outputPlayerAccomp">
+          <div class="audio-player-label" id="outputAccompLabel">—</div>
+          <audio controls id="outputAudioAccomp" preload="metadata"></audio>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="transport">
+    <span class="transport-title" data-i18n="sec_metronome">Metronom</span>
+    <div class="metro-beat-indicator" id="metroBeatIndicator"></div>
+    <input type="number" id="metroBpm" min="30" max="300" value="120" class="metro-bpm-input" />
+    <span class="metro-bpm-label">BPM</span>
+    <button class="action-btn metro-btn" id="metroStartBtn" data-i18n="metro_start">Start</button>
+    <button class="action-btn metro-btn" id="metroTapBtn" data-i18n="metro_tap">Tap tempo</button>
+    <span class="sep"></span>
+    <label class="metro-label" data-i18n="metro_meter">Metrum</label>
+    <select id="metroMeter" class="metro-select">
+      <option value="2/4">2/4</option>
+      <option value="3/4">3/4</option>
+      <option value="4/4" selected>4/4</option>
+      <option value="5/4">5/4</option>
+      <option value="6/8">6/8</option>
+      <option value="7/8">7/8</option>
+    </select>
+    <label class="metro-label" data-i18n="metro_timbre">Barwa</label>
+    <select id="metroTimbre" class="metro-select">
+      <option value="beep" data-i18n="timbre_beep">Elektroniczny</option>
+      <option value="mechanical" data-i18n="timbre_mechanical">Klasyczny mechaniczny</option>
+      <option value="soft" data-i18n="timbre_soft">Subtelny</option>
+    </select>
+    <label class="metro-label" data-i18n="metro_accents">Akcenty</label>
+    <div class="metro-accents" id="metroAccents"></div>
+  </footer>
+
+</div>
+
+<div class="drop-overlay" id="dropOverlay"><span data-i18n="drop_here">Upuść, aby wczytać plik</span></div>
 
 <script>
 const $ = id => document.getElementById(id);
 
-const ALL_AUDIO_IDS = ['inputAudio', 'outputAudioBass', 'outputAudioTarget', 'outputAudioAccomp'];
+const ALL_AUDIO_IDS = ['inputAudio', 'playerAudio', 'outputAudioTarget', 'outputAudioAccomp'];
 
 function stopAllAudio() {
   ALL_AUDIO_IDS.forEach(id => {
@@ -1068,9 +944,36 @@ let selectedFile = null;
 let inputObjectUrl = null;
 let tabData = null;
 let lastJobId = null;   // zadanie, którego analizę da się przeliczyć z innymi ustawieniami
+let jobRunning = false;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const RUN_KEYS = IS_MAC ? '⌘↵' : 'Ctrl+Enter';
+const OPEN_KEYS = IS_MAC ? '⌘O' : 'Ctrl+O';
 let midiBlob = null;
 let musicxmlBlob = null;
+let tabDataView = null;     // tab_data ostatniego wyniku: rysowanie zapisu i odtwarzacz
+let scoreLayout = null;     // położenie taktów i systemów: kursor odtwarzania i klikanie w zapis
+let loop = null;            // pętla odtwarzacza { a, b, on } — takty od 0
 let currentMode = 'bass';   // 'bass' | 'vocal'
+let jobMode = null;         // tryb, w którym uruchomiono trwające zadanie
+let resultFile = { bass: '', vocal: '' };  // nazwa pliku, z którego powstał wynik
+// Stroje basu: struny od najgrubszej. Etykiety w i18n (tuning_<id>)
+const TUNINGS = [
+  { id: 'std', notes: ['E', 'A', 'D', 'G'] },
+  { id: 'dropD', notes: ['D', 'A', 'D', 'G'] },
+  { id: 'eb', notes: ['Eb', 'Ab', 'Db', 'Gb'] },
+  { id: 'd', notes: ['D', 'G', 'C', 'F'] },
+  { id: 'dropC', notes: ['C', 'G', 'C', 'F'] },
+  { id: 'bead', notes: ['B', 'E', 'A', 'D'] },
+  { id: 'tenor', notes: ['A', 'D', 'G', 'C'] },
+  { id: 'std5', notes: ['B', 'E', 'A', 'D', 'G'] },
+  { id: 'high5', notes: ['E', 'A', 'D', 'G', 'C'] },
+];
+const NOTE_PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const STD_OPEN = { 4: [28, 33, 38, 43], 5: [23, 28, 33, 38, 43] };  // jak notation.STANDARD_OPEN
+const MAX_FRET = 20;
+let tuningNotes = ['E', 'A', 'D', 'G'];
+let lastTabResult = null;  // ostatni wynik basu: pigułki odświeżane po zmianie języka
+let library = { entries: [], used: 0, limit: 0, loaded: false };  // /api/library
 let currentLang = 'pl';
 // GUI serwowane przez backend (run.py) — adres jest znany, nie trzeba nic konfigurować
 const SERVED_BY_BACKEND = location.protocol === 'http:' || location.protocol === 'https:';
@@ -1080,33 +983,66 @@ const IN_APP = new URLSearchParams(location.search).has('app');
 // ─── i18n ───
 const I18N = {
   pl: {
+    drop_here: 'Upuść, aby wczytać plik',
+    empty_working_sub: 'Postęp widać w panelu obok.',
+    empty_working: 'Przetwarzanie…',
+    empty_ready_sub: 'Uruchom przyciskiem w panelu obok albo {k}.',
+    empty_ready: 'Gotowe do ekstrakcji: {x}',
+    empty_sub: 'Skrót: {k}. Tabulatura, MIDI i MusicXML pojawią się tutaj.',
+    empty_title: 'Upuść plik audio albo wybierz go w panelu obok',
+    set_export: 'Eksport',
     tagline: 'Audio → Bass → Tab',
-    mode_bass_title: 'Bass → Tabulatura',
+    mode_bass_title: 'Bas → Tabulatura',
     mode_bass_desc: 'Ekstrakcja basu, transkrypcja, MIDI',
     mode_vocal_title: 'Wokal + Instrumental',
     mode_vocal_desc: 'Rozdziel piosenkę na 2 ścieżki WAV',
-    sec_upload: '01 — Plik audio',
-    upload_title: 'Upuść plik audio tutaj',
-    upload_sub: 'MP3, WAV, FLAC, OGG · max 50 MB',
-    sec_settings: '02 — Ustawienia',
-    set_model: 'Model separacji',
+    sec_upload: 'Plik',
+    upload_title: 'Wybierz plik audio',
+    upload_sub: 'MP3, WAV, FLAC, OGG, M4A',
+    sec_settings: 'Ustawienia',
+    set_model: 'Separacja',
     model_roformer: 'BS-RoFormer SW (najcelniejszy)',
     model_htdemucs: 'htdemucs (szybki)',
     model_htdemucs_ft: 'htdemucs_ft (fine-tuned)',
     model_mdx: 'mdx_extra (wolniejszy)',
-    set_threshold: 'Próg pewności detekcji',
+    set_threshold: 'Próg pewności',
     set_threshold_low: '← więcej nut',
     set_threshold_high: 'tylko pewne →',
-    set_tuning: 'Strój basu',
-    set_export_midi: 'Eksportuj MIDI',
-    set_export_bass: 'Pobierz izolowany bas (WAV)',
-    set_quantize: 'Siatka kwantyzacji',
+    set_tuning: 'Strój',
+    tuning_std: 'Standard', tuning_dropD: 'Drop D', tuning_eb: '½ tonu niżej', tuning_d: 'Cały ton niżej',
+    tuning_dropC: 'Drop C', tuning_bead: 'Niskie B', tuning_tenor: 'Tenorowy',
+    tuning_std5: '5 strun', tuning_high5: '5 strun, wysokie C', tuning_custom: 'Własny',
+    tuning_4: '4 struny', tuning_5: '5 strun',
+    tuning_hint: 'Strój basu: tabulatura pokazuje progi dla tego stroju. W strojach obniżonych w całości (½ tonu, cały ton, Drop C) nuty są zapisane jak w stroju standardowym lub Drop D — tak jak w śpiewnikach basowych.',
+    tuning_string: 'Struna {n}: nuta, np. D, Eb, F#',
+    hdr_tuning: 'Strój: {x}',
+    hdr_down: 'Strój obniżony o {i}: {x}',
+    hdr_down_dropd: 'Drop D obniżony o {i}: {x}',
+    hdr_written_std: ' · nuty jak w stroju standardowym',
+    hdr_written_dropd: ' · nuty jak w Drop D',
+    down_1: '½ tonu', down_2: 'cały ton', down_3: '1½ tonu', down_4: '2 tony',
+    meta_written: 'zapis: ',
+    sec_library: 'Biblioteka',
+    lib_empty: 'Tu pojawią się przetworzone utwory. Ponownie otwierają się od razu, bez separacji.',
+    lib_filter: 'Szukaj…',
+    lib_delete: 'Usuń z biblioteki',
+    lib_confirm: 'Usunąć?',
+    lib_limit_title: 'Limit miejsca na dysku. Po jego przekroczeniu znikają utwory otwierane najdawniej.',
+    lib_used: '{x} z',
+    lib_open: 'Otwórz z ostatnimi ustawieniami',
+    step_library: 'z biblioteki',
+    meta_out_range: 'Poza zakresem stroju: {n}',
+    meta_try: 'spróbuj {x}',
+    out_title: '{x} — poza zakresem stroju',
+    set_export_midi: 'MIDI',
+    set_export_bass: 'Izolowany bas (WAV)',
+    set_quantize: 'Siatka',
     quant_auto: 'Auto (1/16 lub triole)',
     quant_8: '1/8 (ósemki)',
     quant_8t: '1/8T (triole ósemkowe)',
     quant_16: '1/16 (szesnastki)',
     quant_16t: '1/16T (triole szesnastkowe)',
-    set_engine: 'Silnik transkrypcji',
+    set_engine: 'Silnik',
     engine_pyin: 'librosa pyin (szybszy)',
     engine_crepe: 'CREPE neural (celny, zalecany)',
     set_stem: 'Co wyciągnąć',
@@ -1114,7 +1050,7 @@ const I18N = {
     stem_drums: 'Perkusja (i reszta)',
     stem_bass: 'Bas (i reszta)',
     stem_other: 'Inne (i reszta)',
-    sec_backend: '03 — Połączenie z backendem',
+    sec_backend: 'Serwer',
     status_idle: 'Nie sprawdzono',
     status_ok: 'Połączenie OK',
     status_err: 'Brak połączenia',
@@ -1123,10 +1059,11 @@ const I18N = {
     btn_run_vocal: '▶ Rozdziel piosenkę',
     btn_copy: 'Kopiuj tabulaturę',
     btn_copied: 'Skopiowano!',
-    btn_download_tab: 'Pobierz .txt',
-    btn_download_midi: 'Pobierz MIDI',
-    btn_download_musicxml: 'Pobierz MusicXML',
-    btn_download_bass: 'Pobierz bas (WAV)',
+    btn_save: 'Zapisz',
+    btn_download_tab: 'Tabulatura (.txt)',
+    btn_download_midi: 'MIDI',
+    btn_download_musicxml: 'MusicXML (nuty)',
+    btn_download_bass: 'Izolowany bas (WAV)',
     status_closed: 'BassLift został zamknięty — uruchom go ponownie',
     inst_header: 'Jak uruchomić BassLift',
     inst_req: 'Wymagania:',
@@ -1167,10 +1104,9 @@ const I18N = {
     meta_timesig: 'Metrum: ',
     meta_rec_tuning: 'Nagranie: {x} centów od A=440',
     player_input: 'Podgląd pliku wejściowego',
-    player_bass: 'Izolowany bas',
     player_target: 'Odtwórz {x}',
     player_accomp: 'Odtwórz {x}',
-    sec_metronome: '04 — Metronom',
+    sec_metronome: 'Metronom',
     metro_start: 'Start',
     metro_stop: 'Stop',
     metro_tap: 'Tap tempo',
@@ -1180,35 +1116,86 @@ const I18N = {
     timbre_beep: 'Elektroniczny',
     timbre_mechanical: 'Klasyczny mechaniczny',
     timbre_soft: 'Subtelny',
+    view_staff: 'Nuty',
+    view_both: 'Nuty + TAB',
+    btn_download_backing: 'Podkład bez basu (WAV)',
+    meta_key: 'Tonacja: ',
+    play_hint: 'Odtwórz / pauza (spacja); ← → poprzedni / następny takt',
+    track_mix: 'Oryginał',
+    track_backing: 'Bez basu',
+    track_bass: 'Bas',
+    player_synth: 'Syntezator',
+    synth_hint: 'Gra wykryte nuty dźwiękiem basu — słychać, czy transkrypcja się zgadza',
+    player_click: 'Klik',
+    click_hint: 'Metronom zgrany z beatami utworu (także przy zwolnieniu)',
+    player_speed: 'Tempo',
+    loop_off: '⟳ Pętla',
+    loop_bar: '⟳ Takt {a}',
+    loop_bars: '⟳ Takty {a}–{b}',
+    loop_hint: 'Przeciągnij po taktach, aby wybrać pętlę (dwuklik: jeden takt). Kliknięcie w zapis przewija nagranie.',
+    loop_clear: 'Usuń pętlę',
   },
   en: {
+    drop_here: 'Drop to load the file',
+    empty_working_sub: 'Progress is shown on the left.',
+    empty_working: 'Processing…',
+    empty_ready_sub: 'Run it with the button on the left or {k}.',
+    empty_ready: 'Ready: {x}',
+    empty_sub: 'Shortcut: {k}. Tab, MIDI and MusicXML will appear here.',
+    empty_title: 'Drop an audio file here or choose one on the left',
+    set_export: 'Export',
     tagline: 'Audio → Bass → Tab',
-    mode_bass_title: 'Bass → Tablature',
+    mode_bass_title: 'Bass → Tab',
     mode_bass_desc: 'Bass extraction, transcription, MIDI',
     mode_vocal_title: 'Vocals + Instrumental',
     mode_vocal_desc: 'Split a song into 2 WAV stems',
-    sec_upload: '01 — Audio file',
-    upload_title: 'Drop your audio file here',
-    upload_sub: 'MP3, WAV, FLAC, OGG · max 50 MB',
-    sec_settings: '02 — Settings',
-    set_model: 'Separation model',
+    sec_upload: 'File',
+    upload_title: 'Choose an audio file',
+    upload_sub: 'MP3, WAV, FLAC, OGG, M4A',
+    sec_settings: 'Settings',
+    set_model: 'Separation',
     model_roformer: 'BS-RoFormer SW (most accurate)',
     model_htdemucs: 'htdemucs (fast)',
     model_htdemucs_ft: 'htdemucs_ft (fine-tuned)',
     model_mdx: 'mdx_extra (slower)',
-    set_threshold: 'Detection confidence threshold',
+    set_threshold: 'Confidence',
     set_threshold_low: '← more notes',
     set_threshold_high: 'confident only →',
-    set_tuning: 'Bass tuning',
-    set_export_midi: 'Export MIDI',
-    set_export_bass: 'Download isolated bass (WAV)',
-    set_quantize: 'Quantization grid',
+    set_tuning: 'Tuning',
+    tuning_std: 'Standard', tuning_dropD: 'Drop D', tuning_eb: 'Half step down', tuning_d: 'Whole step down',
+    tuning_dropC: 'Drop C', tuning_bead: 'Low B', tuning_tenor: 'Tenor',
+    tuning_std5: '5-string', tuning_high5: '5-string, high C', tuning_custom: 'Custom',
+    tuning_4: '4 strings', tuning_5: '5 strings',
+    tuning_hint: 'Bass tuning: the tab shows frets for this tuning. In tunings lowered as a whole (½ step, whole step, Drop C) notation is written as in standard or Drop D tuning, like in published bass books.',
+    tuning_string: 'String {n}: note, e.g. D, Eb, F#',
+    hdr_tuning: 'Tuning: {x}',
+    hdr_down: 'Tune down {i}: {x}',
+    hdr_down_dropd: 'Drop D tuning, down {i}: {x}',
+    hdr_written_std: ' · written as in standard tuning',
+    hdr_written_dropd: ' · written as in Drop D',
+    down_1: '½ step', down_2: '1 step', down_3: '1½ steps', down_4: '2 steps',
+    meta_written: 'written: ',
+    sec_library: 'Library',
+    lib_empty: 'Processed songs appear here. They reopen instantly, without separation.',
+    lib_filter: 'Search…',
+    lib_delete: 'Remove from library',
+    lib_confirm: 'Remove?',
+    lib_limit_title: 'Disk space limit. Beyond it, the least recently opened songs are removed.',
+    lib_used: '{x} of',
+    lib_open: 'Open with its last settings',
+    step_library: 'from library',
+    meta_out_range: 'Outside the tuning: {n}',
+    meta_try: 'try {x}',
+    out_title: '{x} — outside the tuning',
+    set_export_midi: 'MIDI',
+    set_export_bass: 'Isolated bass (WAV)',
+    set_quantize: 'Grid',
     quant_auto: 'Auto (1/16 or triplets)',
     quant_8: '1/8 (eighth notes)',
     quant_8t: '1/8T (eighth triplets)',
     quant_16: '1/16 (sixteenth notes)',
     quant_16t: '1/16T (sixteenth triplets)',
-    set_engine: 'Transcription engine',
+    set_engine: 'Engine',
     engine_pyin: 'librosa pyin (faster)',
     engine_crepe: 'CREPE neural (accurate, recommended)',
     set_stem: 'What to extract',
@@ -1216,7 +1203,7 @@ const I18N = {
     stem_drums: 'Drums (and the rest)',
     stem_bass: 'Bass (and the rest)',
     stem_other: 'Other (and the rest)',
-    sec_backend: '03 — Backend connection',
+    sec_backend: 'Server',
     status_idle: 'Not checked',
     status_ok: 'Connection OK',
     status_err: 'No connection',
@@ -1225,10 +1212,11 @@ const I18N = {
     btn_run_vocal: '▶ Split the song',
     btn_copy: 'Copy tablature',
     btn_copied: 'Copied!',
-    btn_download_tab: 'Download .txt',
-    btn_download_midi: 'Download MIDI',
-    btn_download_musicxml: 'Download MusicXML',
-    btn_download_bass: 'Download bass (WAV)',
+    btn_save: 'Save',
+    btn_download_tab: 'Tablature (.txt)',
+    btn_download_midi: 'MIDI',
+    btn_download_musicxml: 'MusicXML (notation)',
+    btn_download_bass: 'Isolated bass (WAV)',
     status_closed: 'BassLift has been closed — launch it again',
     inst_header: 'How to run BassLift',
     inst_req: 'Requirements:',
@@ -1269,10 +1257,9 @@ const I18N = {
     meta_timesig: 'Time sig: ',
     meta_rec_tuning: 'Recording: {x} cents from A=440',
     player_input: 'Input file preview',
-    player_bass: 'Isolated bass',
     player_target: 'Play {x}',
     player_accomp: 'Play {x}',
-    sec_metronome: '04 — Metronome',
+    sec_metronome: 'Metronome',
     metro_start: 'Start',
     metro_stop: 'Stop',
     metro_tap: 'Tap tempo',
@@ -1282,6 +1269,24 @@ const I18N = {
     timbre_beep: 'Electronic',
     timbre_mechanical: 'Classic mechanical',
     timbre_soft: 'Subtle',
+    view_staff: 'Notation',
+    view_both: 'Notation + TAB',
+    btn_download_backing: 'Backing without bass (WAV)',
+    meta_key: 'Key: ',
+    play_hint: 'Play / pause (Space); ← → previous / next bar',
+    track_mix: 'Original',
+    track_backing: 'No bass',
+    track_bass: 'Bass',
+    player_synth: 'Synth',
+    synth_hint: 'Plays the detected notes with a bass sound, so you can hear whether the transcription is right',
+    player_click: 'Click',
+    click_hint: 'Metronome following the song\'s beats (also when slowed down)',
+    player_speed: 'Speed',
+    loop_off: '⟳ Loop',
+    loop_bar: '⟳ Bar {a}',
+    loop_bars: '⟳ Bars {a}–{b}',
+    loop_hint: 'Drag across bars to choose a loop (double-click: one bar). Click the score to jump there.',
+    loop_clear: 'Clear loop',
   },
 };
 
@@ -1291,6 +1296,12 @@ function applyLang() {
   document.querySelectorAll('[data-i18n]').forEach(el => {
     el.textContent = t(el.dataset.i18n);
   });
+  document.querySelectorAll('[data-i18n-title]').forEach(el => {
+    el.title = t(el.dataset.i18nTitle);
+  });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
+    el.placeholder = t(el.dataset.i18nPlaceholder);
+  });
   document.documentElement.lang = currentLang;
   // Update run button label depending on mode
   $('runBtn').textContent = t(currentMode === 'bass' ? 'btn_run_bass' : 'btn_run_vocal');
@@ -1299,6 +1310,13 @@ function applyLang() {
   if (metroBtn && metroBtn.classList.contains('active')) {
     metroBtn.textContent = t('metro_stop');
   }
+  $('runHint').textContent = RUN_KEYS;
+  renderTuning();
+  updateLoopUi();
+  updateEmptyState();
+  renderTabPills();
+  renderLibrary();
+  if (tabDataView) renderTabView();
 }
 
 document.querySelectorAll('.lang-btn').forEach(btn => {
@@ -1343,11 +1361,11 @@ function applyMode() {
   document.querySelectorAll('.mode-vocal-only').forEach(el => {
     el.style.display = isBass ? 'none' : '';
   });
-  // Hide tab output if mode changes
-  lastJobId = null;
+  $('content').classList.toggle('vocal', !isBass);
+  // Wynik drugiego trybu zostaje (ukryty) — po powrocie widać go bez ponownego liczenia
   stopAllAudio();
-  $('tabOutput').classList.remove('show');
   applyLang();
+  if (isBass) renderTabView();
 }
 
 // Restore preferences
@@ -1390,17 +1408,9 @@ fileInput.addEventListener('change', e => {
   if (e.target.files[0]) setFile(e.target.files[0]);
 });
 
-uploadArea.addEventListener('dragover', e => { e.preventDefault(); uploadArea.classList.add('drag'); });
-uploadArea.addEventListener('dragleave', () => uploadArea.classList.remove('drag'));
-uploadArea.addEventListener('drop', e => {
-  e.preventDefault();
-  uploadArea.classList.remove('drag');
-  if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
-});
 
 function setFile(f) {
   selectedFile = f;
-  lastJobId = null;
   $('fileName').textContent = f.name;
   $('fileSize').textContent = (f.size / 1048576).toFixed(2) + ' MB';
   uploadArea.style.display = 'none';
@@ -1410,12 +1420,12 @@ function setFile(f) {
   $('inputAudio').src = inputObjectUrl;
   $('inputPlayer').classList.add('show');
   checkRunnable();
+  updateEmptyState();
 }
 
 $('fileRemove').addEventListener('click', () => {
-  stopAllAudio();
+  $('inputAudio').pause();
   selectedFile = null;
-  lastJobId = null;
   fileInput.value = '';
   uploadArea.style.display = '';
   fileChosen.classList.remove('show');
@@ -1424,6 +1434,7 @@ $('fileRemove').addEventListener('click', () => {
   $('inputAudio').load();
   $('inputPlayer').classList.remove('show');
   checkRunnable();
+  updateEmptyState();
 });
 
 // Backend check
@@ -1440,6 +1451,7 @@ async function checkBackend() {
       $('statusDot').className = 'status-dot ok';
       $('statusText').textContent = t('status_ok') + ' · ' + (d.version || 'v1');
       backendOk = true;
+      loadLibrary();
     } else { throw new Error(); }
   } catch {
     $('statusDot').className = 'status-dot err';
@@ -1482,21 +1494,6 @@ $('instToggle').addEventListener('click', () => {
   const open = b.classList.toggle('show');
   $('instArrow').textContent = open ? '▲' : '▼';
 });
-
-// Settings collapse toggle
-$('settingsToggle').addEventListener('click', () => {
-  const b = $('settingsBody');
-  const open = b.classList.toggle('show');
-  $('settingsArrow').textContent = open ? '▲' : '▼';
-  try { localStorage.setItem('basslift_settings_open', open ? '1' : '0'); } catch {}
-});
-
-try {
-  if (localStorage.getItem('basslift_settings_open') === '1') {
-    $('settingsBody').classList.add('show');
-    $('settingsArrow').textContent = '▲';
-  }
-} catch {}
 
 // Persist transcription engine selection
 $('transcriptionEngine').addEventListener('change', e => {
@@ -1554,7 +1551,7 @@ function setProgress(pct) {
 }
 
 // Etap zadania na serwerze -> krok na liście
-const STAGE_STEP = { queued: 'sep', download: 'sep', separation: 'sep', saving: 'sep',
+const STAGE_STEP = { queued: 'sep', download: 'sep', separation: 'sep', saving: 'sep', library: 'sep',
                      beats: 'midi', pitch: 'midi', notation: 'tab' };
 const STEP_ORDER = ['sep', 'midi', 'tab'];
 
@@ -1566,6 +1563,7 @@ function showJobProgress(job, alreadyDone = []) {
   const silent = job.stage === 'pitch' && $('transcriptionEngine').value === 'pyin';
   const note = job.state === 'queued' ? t('step_queued')
     : job.stage === 'download' ? t('step_download')
+    : job.stage === 'library' ? t('step_library')
     : silent ? '' : Math.round(job.progress * 100) + '%';
   renderSteps(step, done, null, note);
   setProgress(Math.max(2, job.progress * 100));
@@ -1604,7 +1602,7 @@ async function pollJob(url, jobId, alreadyDone = []) {
 function settingsForm() {
   const fd = new FormData();
   fd.append('note_threshold', $('noteThreshold').value);
-  fd.append('tuning', [$('t1'), $('t2'), $('t3'), $('t4')].map(i => i.value.toUpperCase()).join(','));
+  fd.append('tuning', tuningNotes.join(','));
   fd.append('export_midi', $('exportMidi').checked ? 'yes' : 'no');
   fd.append('export_bass', $('exportBass').checked ? 'yes' : 'no');
   fd.append('quantize', $('quantizeMode').value);
@@ -1613,35 +1611,37 @@ function settingsForm() {
 }
 
 // Run
-$('runBtn').addEventListener('click', async () => {
+// Zadanie z paskiem postępu: nowy wynik zastępuje tylko wynik bieżącego trybu
+async function withJob(run) {
   showError('');
   stopAllAudio();
-  $('tabOutput').classList.remove('show');
+  resultBox().classList.remove('show');
   $('progressArea').classList.add('show');
   $('runBtn').disabled = true;
-  tabData = null;
-  midiBlob = null;
-  musicxmlBlob = null;
-  $('downloadBassBtn').style.display = 'none';
-  $('downloadMidiBtn').style.display = 'none';
-  $('downloadMusicXmlBtn').style.display = 'none';
-  $('downloadTargetBtn').style.display = 'none';
-  $('downloadAccompBtn').style.display = 'none';
-  $('outputPlayerBass').classList.remove('show');
-  $('outputPlayerTarget').classList.remove('show');
-  $('outputPlayerAccomp').classList.remove('show');
+  jobRunning = true;
+  jobMode = currentMode;
+  updateEmptyState();
+  try {
+    await run($('backendUrl').value.trim());
+  } finally {
+    jobRunning = false;
+    jobMode = null;
+    updateEmptyState();
+    $('runBtn').disabled = false;
+    checkRunnable();
+  }
+}
 
-  const url = $('backendUrl').value.trim();
-
+$('runBtn').addEventListener('click', () => withJob(async url => {
   if (currentMode === 'vocal') {
     await runVocalSplit(url);
   } else {
+    tabData = null;
+    midiBlob = null;
+    musicxmlBlob = null;
     await runBassExtract(url);
   }
-
-  $('runBtn').disabled = false;
-  checkRunnable();
-});
+}));
 
 async function runBassExtract(url) {
   const fd = settingsForm();
@@ -1649,6 +1649,9 @@ async function runBassExtract(url) {
   fd.append('kind', 'extract');
   fd.append('demucs_model', $('demucsModel').value);
   lastJobId = null;
+  const fileName = selectedFile.name;
+  // oryginał do odtwarzacza: ten plik, nawet jeśli potem wybierzesz inny
+  const mixUrl = URL.createObjectURL(selectedFile);
   renderSteps('sep', [], null, t('step_uploading'));
   setProgress(1);
 
@@ -1657,8 +1660,12 @@ async function runBassExtract(url) {
     const data = await pollJob(url, job_id);
     await finishProgress(['sep', 'midi', 'tab']);
     lastJobId = data.job_id;
+    resultFile.bass = fileName;
+    playerNewSong(data, mixUrl);
     showTab(data);
+    loadLibrary();
   } catch (e) {
+    URL.revokeObjectURL(mixUrl);
     renderSteps(null, [], 'sep');
     showError(t('err_prefix') + e.message);
   }
@@ -1677,6 +1684,7 @@ async function runVocalSplit(url) {
     const { job_id } = await apiJson(await fetch(url + '/api/jobs', { method: 'POST', body: fd }));
     const data = await pollJob(url, job_id);
     await finishProgress(['sep']);
+    resultFile.vocal = fd.get('file').name;
     showSplit(data, url);
   } catch (e) {
     renderSteps(null, [], 'sep');
@@ -1710,6 +1718,7 @@ async function runRetranscribe() {
     await finishProgress(['sep', 'midi', 'tab'], 0);
     lastJobId = data.job_id;
     showTab(data);
+    loadLibrary();
   } catch (e) {
     $('progressArea').classList.remove('show');
     if (e.status === 404) lastJobId = null;
@@ -1721,45 +1730,273 @@ async function runRetranscribe() {
   if (retranscribePending) { retranscribePending = false; runRetranscribe(); }
 }
 
-['noteThreshold', 'quantizeMode', 't1', 't2', 't3', 't4', 'transcriptionEngine', 'exportMidi', 'exportBass']
+['noteThreshold', 'quantizeMode', 'transcriptionEngine', 'exportMidi', 'exportBass']
   .forEach(id => $(id).addEventListener('change', scheduleRetranscribe));
 
+// ── Strój ───────────────────────────────────────
+// „eb”, „E♭”, „fis”, „H” -> „Eb”, „F#”, „B”; null, gdy to nie nuta (jak notation.parse_note)
+function normNote(s) {
+  let v = String(s).trim().replace(/♭/g, 'b').replace(/♯/g, '#').toUpperCase();
+  if (v[0] === 'H') v = 'B' + v.slice(1);
+  if (!v || !Object.hasOwn(NOTE_PC, v[0])) return null;
+  const alter = { '': '', '#': '#', 'B': 'b', 'IS': '#', 'ES': 'b', 'S': 'b' }[v.slice(1)];
+  return alter === undefined ? null : v[0] + alter;
+}
+function fmtNote(n) { return n.replace('b', '♭').replace('#', '♯'); }
+function pitchName(p) {
+  return ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'][p % 12] + (Math.floor(p / 12) - 1);
+}
+// MIDI pustych strun: oktawa najbliższa standardowi (jak notation.tuning_to_midi)
+function tuningMidi(notes) {
+  const ref = STD_OPEN[notes.length] || STD_OPEN[4];
+  return notes.map((n, i) => {
+    const pc = (NOTE_PC[n[0]] + (n[1] === '#' ? 1 : n[1] === 'b' ? -1 : 0) + 12) % 12;
+    let best = pc;
+    for (let o = 1; o < 6; o++) if (Math.abs(12 * o + pc - ref[i]) < Math.abs(best - ref[i])) best = 12 * o + pc;
+    return best;
+  });
+}
+function tuningPreset(notes) {
+  return TUNINGS.find(p => p.notes.length === notes.length && p.notes.every((n, i) => n === notes[i]));
+}
+function tuningLabel(notes) {
+  const p = tuningPreset(notes);
+  return p ? t('tuning_' + p.id) : notes.map(fmtNote).join('-');
+}
+
+function renderTuning() {
+  const sel = $('tuningPreset'), cur = tuningPreset(tuningNotes);
+  const opt = (value, text) => `<option value="${value}">${text}</option>`;
+  const group = n => `<optgroup label="${t('tuning_' + n)}">` + TUNINGS.filter(p => p.notes.length === n)
+    .map(p => opt(p.id, `${t('tuning_' + p.id)} (${p.notes.map(fmtNote).join(' ')})`)).join('') + '</optgroup>';
+  sel.innerHTML = group(4) + group(5) +
+    opt('custom', t('tuning_custom') + (cur ? '…' : ` (${tuningNotes.map(fmtNote).join(' ')})`));
+  sel.value = cur ? cur.id : 'custom';
+  const box = $('tuningStrings');
+  if (box.children.length !== tuningNotes.length) {
+    box.innerHTML = tuningNotes.map(() => '<input type="text" maxlength="3" spellcheck="false" autocomplete="off" />').join('');
+  }
+  [...box.children].forEach((inp, i) => {
+    inp.value = fmtNote(tuningNotes[i]);
+    inp.classList.remove('bad');
+    inp.title = t('tuning_string').replace('{n}', tuningNotes.length - i);  // 1 = najcieńsza
+  });
+}
+
+function setTuning(notes) {
+  tuningNotes = notes;
+  try { localStorage.setItem('basslift_tuning', notes.join(',')); } catch {}
+  renderTuning();
+  scheduleRetranscribe();
+}
+
+$('tuningPreset').addEventListener('change', e => {
+  const p = TUNINGS.find(x => x.id === e.target.value);
+  if (p) { setTuning([...p.notes]); return; }
+  renderTuning();  // „Własny”: zostają obecne nuty, do edycji w polach
+  $('tuningStrings').firstElementChild?.focus();
+});
+$('tuningStrings').addEventListener('change', e => {
+  const i = [...$('tuningStrings').children].indexOf(e.target), n = normNote(e.target.value);
+  if (i < 0) return;
+  if (!n) { e.target.classList.add('bad'); return; }  // zostaje poprzedni strój, pole na czerwono
+  const notes = [...tuningNotes];
+  notes[i] = n;
+  setTuning(notes);
+});
+$('tuningStrings').addEventListener('input', e => e.target.classList.remove('bad'));
+
+// ── Biblioteka utworów ──────────────────────────
+// Lista z /api/library; kliknięcie otwiera utwór z jego ostatnimi ustawieniami (strój, próg,
+// siatka, silnik) — stemy i analizy są na dysku, więc wynik jest po ułamku sekundy
+async function loadLibrary() {
+  try {
+    const url = $('backendUrl').value.trim();
+    library = { ...(await apiJson(await fetch(url + '/api/library'))), loaded: true };
+  } catch { return; }  // starszy serwer bez biblioteki: sekcja zostaje pusta
+  renderLibrary();
+}
+
+function fmtSize(b) {
+  return b >= 1024 ** 3 ? (b / 1024 ** 3).toFixed(1) + ' GB' : (b ? Math.max(1, Math.round(b / 1024 ** 2)) : 0) + ' MB';
+}
+function fmtDuration(sec) {
+  const s = Math.round(sec || 0);
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+function foldText(s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); }
+
+function renderLibrary() {
+  const box = $('libList');
+  if (!box) return;
+  const active = lastTabResult?.library_id;
+  const q = foldText($('libFilter').value.trim());
+  $('libFilter').style.display = library.entries.length > 6 ? '' : 'none';
+  $('libUsed').textContent = library.loaded ? t('lib_used').replace('{x}', fmtSize(library.used)) : '';
+  const gb = library.limit / 1024 ** 3, sel = $('libLimit');
+  if (gb && ![...sel.options].some(o => +o.value === gb)) sel.add(new Option(`${+gb.toFixed(1)} GB`, String(gb)));
+  sel.value = String(gb || 3);
+  box.innerHTML = '';
+  const shown = library.entries.filter(e => !q || foldText(e.name || '').includes(q));
+  if (!library.entries.length) {
+    box.innerHTML = `<div class="lib-empty">${t('lib_empty')}</div>`;
+    return;
+  }
+  shown.forEach(e => {
+    const sm = e.summary || {}, st = e.settings || {};
+    const tuning = (st.tuning || []).map(n => normNote(n) || n);
+    const sub = [fmtDuration(sm.duration), sm.bpm ? Math.round(sm.bpm) + ' BPM' : '',
+                 sm.key && sm.notes >= 8 ? keyName(sm.key) : '',
+                 tuning.length && tuningPreset(tuning)?.id !== 'std' ? tuningLabel(tuning) : ''].filter(Boolean);
+    const item = document.createElement('div');
+    item.className = 'lib-item' + (e.id === active ? ' active' : '');
+    item.tabIndex = 0;
+    item.title = `${e.name}\n${t('lib_open')} · ${new Date((e.opened || 0) * 1000).toLocaleString(currentLang)} · ${fmtSize(e.size)}`;
+    item.innerHTML = '<div class="lib-main"><div class="lib-name"></div><div class="lib-sub"></div></div><button class="lib-del">✕</button>';
+    item.querySelector('.lib-name').textContent = (e.name || '').replace(/\.[^.]+$/, '');
+    item.querySelector('.lib-sub').textContent = sub.join(' · ');
+    const del = item.querySelector('.lib-del');
+    del.title = t('lib_delete');
+    del.addEventListener('click', ev => { ev.stopPropagation(); deleteFromLibrary(e, del); });
+    item.addEventListener('click', () => openFromLibrary(e));
+    item.addEventListener('keydown', ev => { if (ev.key === 'Enter') openFromLibrary(e); });
+    box.appendChild(item);
+  });
+}
+
+// Pierwsze kliknięcie ✕ pyta („Usunąć?”), drugie usuwa; odejście myszą anuluje
+async function deleteFromLibrary(entry, btn) {
+  if (!btn.classList.contains('confirm')) {
+    btn.classList.add('confirm');
+    btn.textContent = t('lib_confirm');
+    btn.closest('.lib-item').addEventListener('mouseleave', () => renderLibrary(), { once: true });
+    return;
+  }
+  try {
+    await apiJson(await fetch($('backendUrl').value.trim() + '/api/library/' + entry.id, { method: 'DELETE' }));
+  } catch (e) {
+    if (e.status !== 404) showError(t('err_prefix') + e.message);
+  }
+  loadLibrary();
+}
+
+// Ustawienia, przy których utwór był ostatnio oglądany, wracają do panelu
+function applySongSettings(st) {
+  if (!st) return;
+  if (st.slider != null) { $('noteThreshold').value = st.slider; $('thresholdVal').textContent = st.slider; }
+  if (st.quantize) $('quantizeMode').value = st.quantize;
+  if (st.engine && [...$('transcriptionEngine').options].some(o => o.value === st.engine)) $('transcriptionEngine').value = st.engine;
+  const notes = (st.tuning || []).map(normNote);
+  if ((notes.length === 4 || notes.length === 5) && notes.every(Boolean)) {
+    tuningNotes = notes;
+    try { localStorage.setItem('basslift_tuning', notes.join(',')); } catch {}
+    renderTuning();
+  }
+}
+
+function openFromLibrary(entry) {
+  if (jobRunning || retranscribeRunning) return;
+  if (currentMode !== 'bass') return;
+  clearTimeout(retranscribeTimer);
+  applySongSettings(entry.settings);
+  return withJob(async url => {
+    tabData = null;
+    midiBlob = null;
+    musicxmlBlob = null;
+    renderSteps('sep', [], null, t('step_library'));
+    setProgress(2);
+    try {
+      const res = await fetch(url + '/api/library/' + entry.id + '/open', { method: 'POST', body: settingsForm() });
+      const { job_id } = await apiJson(res);
+      const data = await pollJob(url, job_id);
+      await finishProgress(['sep', 'midi', 'tab'], 0);
+      lastJobId = data.job_id;
+      resultFile.bass = data.name || entry.name;
+      playerNewSong(data, data.audio?.mix ? url + data.audio.mix : null);
+      showTab(data);
+    } catch (e) {
+      renderSteps(null, [], 'sep');
+      showError(t('err_prefix') + e.message);
+    }
+    loadLibrary();
+  });
+}
+
+$('libFilter').addEventListener('input', renderLibrary);
+$('libLimit').addEventListener('change', async e => {
+  const fd = new FormData();
+  fd.append('limit_gb', e.target.value);
+  try {
+    library = { ...(await apiJson(await fetch($('backendUrl').value.trim() + '/api/library/limit', { method: 'POST', body: fd }))), loaded: true };
+  } catch (err) { showError(t('err_prefix') + err.message); }
+  renderLibrary();
+});
+
+// Nuty poza zakresem stroju: strój, w którym da się zagrać wszystkie. Najpierw ta sama liczba
+// strun, najpierw strój, którego najniższa pusta struna to najniższa nuta utworu
+function suggestTuning(d) {
+  const ps = d.notes.map(n => n.pitch), lo = Math.min(...ps), hi = Math.max(...ps);
+  const fits = TUNINGS.filter(p => {
+    const m = tuningMidi(p.notes);
+    return Math.min(...m) <= lo && Math.max(...m) + MAX_FRET >= hi;
+  });
+  const same = fits.filter(p => p.notes.length === d.strings.length), pool = same.length ? same : fits;
+  return pool.find(p => Math.min(...tuningMidi(p.notes)) === lo) || pool[0] || null;
+}
+
+// Napis nad zapisem dla stroju innego niż standardowy (jak w śpiewnikach)
+function tuningHeader(info, written) {
+  if (!info || (['standard', 'standard5'].includes(info.base) && !info.transpose)) return '';
+  const names = info.names.map(fmtNote).join('–');
+  if (!info.transpose) return t('hdr_tuning').replace('{x}', names);
+  const dropd = info.base === 'drop_d';
+  return t(dropd ? 'hdr_down_dropd' : 'hdr_down').replace('{i}', t('down_' + info.transpose)).replace('{x}', names) +
+         (written ? t(dropd ? 'hdr_written_dropd' : 'hdr_written_std') : '');
+}
+
+try {
+  const saved = (localStorage.getItem('basslift_tuning') || '').split(',').map(normNote);
+  if ((saved.length === 4 || saved.length === 5) && saved.every(Boolean)) tuningNotes = saved;
+} catch {}
+renderTuning();
+
+function setPills(box, pills) {
+  box.innerHTML = '';
+  pills.forEach(p => {
+    const el = document.createElement(p.onClick ? 'button' : 'span');
+    el.className = 'meta-pill' + (p.hi ? ' hi' : '') + (p.warn ? ' warn' : '');
+    el.textContent = p.label;
+    if (p.onClick) el.addEventListener('click', p.onClick);
+    box.appendChild(el);
+  });
+}
+
 function showSplit(data, backendUrl) {
-  // Meta pills: stem name + accompaniment
-  const meta = $('tabMeta');
-  meta.innerHTML = '';
   const stemName = t('name_' + data.target_label) || data.target_label;
   const accompName = t('name_' + data.accomp_label) || data.accomp_label;
-  [
+  setPills($('splitMeta'), [
+    { label: '♪ ' + resultFile.vocal },
     { label: '✓ ' + stemName, hi: true },
     { label: '+ ' + accompName },
-  ].forEach(p => {
-    const span = document.createElement('span');
-    span.className = 'meta-pill' + (p.hi ? ' hi' : '');
-    span.textContent = p.label;
-    meta.appendChild(span);
-  });
+  ]);
 
   // Wire up download buttons
-  const baseName = (selectedFile?.name.replace(/\.[^.]+$/, '') || 'audio');
+  const baseName = resultFile.vocal.replace(/\.[^.]+$/, '') || 'audio';
   const tBtn = $('downloadTargetBtn');
   const aBtn = $('downloadAccompBtn');
   tBtn.textContent = t('label_target').replace('{x}', stemName);
   aBtn.textContent = t('label_accomp').replace('{x}', accompName);
   tBtn.onclick = () => downloadStem(backendUrl, data.target_id, `${baseName}_${data.target_label}.wav`);
   aBtn.onclick = () => downloadStem(backendUrl, data.accomp_id, `${baseName}_${data.accomp_label}.wav`);
-  tBtn.style.display = '';
-  aBtn.style.display = '';
 
   $('outputAudioTarget').src = backendUrl + '/download/' + data.target_id;
   $('outputTargetLabel').textContent = t('player_target').replace('{x}', stemName);
-  $('outputPlayerTarget').classList.add('show');
 
   $('outputAudioAccomp').src = backendUrl + '/download/' + data.accomp_id;
   $('outputAccompLabel').textContent = t('player_accomp').replace('{x}', accompName);
-  $('outputPlayerAccomp').classList.add('show');
 
-  $('tabOutput').classList.add('show');
+  $('splitOutput').classList.add('show');
+  updateEmptyState();
 }
 
 function downloadStem(url, id, filename) {
@@ -1775,18 +2012,55 @@ function showError(msg) {
 }
 
 function showTab(data) {
-  // Meta pills
-  const meta = $('tabMeta');
-  meta.innerHTML = '';
+  lastTabResult = data;
+  renderTabPills();
+
+  // Render tab
+  tabData = data.tab;
+  tabDataView = data.tab_data || null;
+  $('tabOutput').classList.add('show');
+  updateEmptyState();
+  renderTabView();
+  playerResync();
+
+  midiBlob = null;
+  $('downloadMidiBtn').style.display = 'none';
+  if (data.midi_b64) {
+    const bytes = atob(data.midi_b64);
+    const arr = new Uint8Array(bytes.length);
+    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
+    midiBlob = new Blob([arr], { type: 'audio/midi' });
+    $('downloadMidiBtn').style.display = '';
+  }
+  showTabDownloads(data);
+}
+
+function renderTabPills() {
+  const data = lastTabResult;
+  if (!data) return;
   const pills = [
+    { label: '♪ ' + resultFile.bass },
     { label: t('meta_bpm') + Math.round(data.bpm || 0), hi: true },
     { label: t('meta_notes') + (data.note_count || '?') },
     { label: t('meta_dur') + (data.duration || '?') + 's' },
-    { label: t('meta_tuning') + (data.tuning || 'EADG') },
+    { label: t('meta_tuning') + tuningLabel((data.tuning || 'E,A,D,G').split(',').map(n => normNote(n) || n)) },
     { label: t('meta_grid') + (data.grid || $('quantizeMode').selectedOptions[0]?.text || '1/16') },
   ];
   if (data.time_sig) {
     pills.push({ label: t('meta_timesig') + data.time_sig + '/4' });
+  }
+  const td = data.tab_data;
+  if (td?.key && td.notes.length >= 8) {
+    // strój obniżony: tonacja brzmiąca, a w nawiasie tonacja zapisu
+    const shifted = td.tuning?.transpose && td.concert_key;
+    pills.push({ label: t('meta_key') + keyName(shifted ? td.concert_key : td.key) +
+                        (shifted ? ` (${t('meta_written')}${keyName(td.key)})` : '') });
+  }
+  if (td?.out_of_range) {
+    const sug = suggestTuning(td);
+    pills.push({ label: t('meta_out_range').replace('{n}', td.out_of_range) +
+                        (sug ? ' · ' + t('meta_try').replace('{x}', t('tuning_' + sug.id)) : ''),
+                 warn: true, onClick: sug ? () => setTuning([...sug.notes]) : null });
   }
   if (Math.abs(data.tuning_cents || 0) >= 10) {
     const c = Math.round(data.tuning_cents);
@@ -1798,28 +2072,10 @@ function showTab(data) {
   if (data.separation_model && data.separation_model !== $('demucsModel').value) {
     pills.push({ label: t('meta_sep_fallback') });
   }
-  pills.forEach(p => {
-    const span = document.createElement('span');
-    span.className = 'meta-pill' + (p.hi ? ' hi' : '');
-    span.textContent = p.label;
-    meta.appendChild(span);
-  });
+  setPills($('tabMeta'), pills);
+}
 
-  // Render tab
-  $('tabPre').textContent = data.tab || '— brak danych —';
-  $('tabOutput').classList.add('show');
-
-  tabData = data.tab;
-  midiBlob = null;
-  $('downloadMidiBtn').style.display = 'none';
-  if (data.midi_b64) {
-    const bytes = atob(data.midi_b64);
-    const arr = new Uint8Array(bytes.length);
-    for (let i = 0; i < bytes.length; i++) arr[i] = bytes.charCodeAt(i);
-    midiBlob = new Blob([arr], { type: 'audio/midi' });
-    $('downloadMidiBtn').style.display = '';
-  }
-
+function showTabDownloads(data) {
   musicxmlBlob = null;
   $('downloadMusicXmlBtn').style.display = 'none';
   if (data.musicxml_b64) {
@@ -1831,15 +2087,8 @@ function showTab(data) {
   }
 
   $('downloadBassBtn').style.display = data.bass_download_id ? '' : 'none';
-  $('outputPlayerBass').classList.toggle('show', !!data.bass_download_id);
-  if (data.bass_download_id) {
-    $('downloadBassBtn').dataset.id = data.bass_download_id;
-    const bassUrl = $('backendUrl').value.trim() + '/bass/' + data.bass_download_id;
-    // ten sam plik po ponownej transkrypcji — nie przerywaj odtwarzania
-    if (!$('outputAudioBass').src.endsWith('/bass/' + data.bass_download_id)) {
-      $('outputAudioBass').src = bassUrl;
-    }
-  }
+  if (data.bass_download_id) $('downloadBassBtn').dataset.id = data.bass_download_id;
+  $('downloadBackingBtn').style.display = data.audio ? '' : 'none';
 
   // Auto-fill metronome BPM from extraction
   if (data.bpm && data.bpm > 0) {
@@ -1850,7 +2099,7 @@ function showTab(data) {
 
 // Copy / download — w przeglądarce zwykłe pobieranie, w BassLift.app natywne „Zapisz jako”
 const bridge = () => (IN_APP && window.pywebview && window.pywebview.api) || null;
-const baseName = fallback => selectedFile?.name.replace(/\.[^.]+$/, '') || fallback;
+const baseName = fallback => resultFile.bass.replace(/\.[^.]+$/, '') || fallback;
 
 async function saveBlob(filename, blob) {
   if (bridge()) {
@@ -1904,9 +2153,912 @@ $('downloadBassBtn').addEventListener('click', () => {
   if (id) saveUrl(baseName('bass') + '_isolated.wav', '/bass/' + id);
 });
 
-// Upuszczenie pliku obok pola wgrywania nie może przenieść okna na ten plik
+// Menu „Zapisz”: zamyka się po wyborze, kliknięciu obok i Esc
+$('saveMenuBtn').addEventListener('click', e => { e.stopPropagation(); $('saveMenu').classList.toggle('show'); });
+document.addEventListener('click', () => $('saveMenu').classList.remove('show'));
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('saveMenu').classList.remove('show'); });
+
+$('downloadBackingBtn').addEventListener('click', () => {
+  if (playerAudioPaths) saveUrl(baseName('song') + '_no_bass.wav', playerAudioPaths.backing);
+});
+
+// Upuszczenie pliku w dowolnym miejscu okna (i nigdy nawigacja do upuszczonego pliku)
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+let dragDepth = 0;
+window.addEventListener('dragenter', e => {
+  if (hasFiles(e)) { dragDepth++; $('dropOverlay').classList.add('show'); }
+});
+window.addEventListener('dragleave', e => {
+  if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; $('dropOverlay').classList.remove('show'); }
+});
 window.addEventListener('dragover', e => e.preventDefault());
-window.addEventListener('drop', e => e.preventDefault());
+window.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('dropOverlay').classList.remove('show');
+  const f = e.dataTransfer?.files?.[0];
+  if (f) setFile(f);
+});
+
+// ─── Pusty stan obszaru wyniku ───
+function resultBox() { return $(currentMode === 'bass' ? 'tabOutput' : 'splitOutput'); }
+
+function updateEmptyState() {
+  const hasResult = resultBox().classList.contains('show');
+  $('emptyState').style.display = hasResult ? 'none' : '';
+  if (hasResult) return;
+  const [title, sub] = jobRunning && jobMode === currentMode ? [t('empty_working'), t('empty_working_sub')]
+    : selectedFile ? [t('empty_ready').replace('{x}', selectedFile.name), t('empty_ready_sub').replace('{k}', RUN_KEYS)]
+    : [t('empty_title'), t('empty_sub').replace('{k}', OPEN_KEYS)];
+  $('emptyTitle').textContent = title;
+  $('emptySub').textContent = sub;
+}
+
+// ─── Zapis: tabulatura i pięciolinia (SVG) ───
+// Dane z serwera (tab_data): takty, nuty {bar, pos, string, fret, kind, dots, triplet, tail, pieces,
+// staff}, pauzy, tonacja. Widoki: TAB, nuty (klucz basowy, zapis oktawę wyżej, niż brzmi) albo oba.
+// Takty łamią się do szerokości panelu i przeliczają przy zmianie rozmiaru okna.
+let scoreView = 'tab';     // 'tab' | 'staff' | 'both'
+const BEAMS = { eighth: 1, '16th': 2, '32nd': 3 };
+const SHARP_STEPS = [24, 21, 25, 22, 19, 23, 20];  // krzyżyki przy kluczu basowym: F C G D A E H
+const FLAT_STEPS = [20, 23, 19, 22, 18, 21, 17];   // bemole: H E A D G C F
+// Klucz F w jednostkach odstępu linii, (0, 0) = linia F; okręgi zgodnie z ruchem wskazówek, jak korpus
+const F_CLEF = 'M0.02,0C0,-0.75 0.55,-1.08 1.05,-1.06C1.65,-1.04 2.02,-0.6 2,0.05C1.97,1.25 1.05,2.25 -0.02,2.95' +
+  'L-0.08,2.82C0.85,2.1 1.42,1.15 1.45,0.08C1.47,-0.55 1.25,-0.88 0.95,-0.9C0.62,-0.92 0.42,-0.7 0.38,-0.45Z' +
+  'M0.02,0a0.31,0.31 0 1,1 0.62,0a0.31,0.31 0 1,1 -0.62,0Z' +
+  'M2.3,-0.5a0.16,0.16 0 1,1 0.32,0a0.16,0.16 0 1,1 -0.32,0Z' +
+  'M2.3,0.5a0.16,0.16 0 1,1 0.32,0a0.16,0.16 0 1,1 -0.32,0Z';
+const KEY_NAMES = {
+  pl: { major: ['Ces', 'Ges', 'Des', 'As', 'Es', 'B', 'F', 'C', 'G', 'D', 'A', 'E', 'H', 'Fis', 'Cis'],
+        minor: ['as', 'es', 'b', 'f', 'c', 'g', 'd', 'a', 'e', 'h', 'fis', 'cis', 'gis', 'dis', 'ais'],
+        fmt: (n, minor) => n + (minor ? '-moll' : '-dur') },
+  en: { major: ['C♭', 'G♭', 'D♭', 'A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯'],
+        minor: ['A♭', 'E♭', 'B♭', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F♯', 'C♯', 'G♯', 'D♯', 'A♯'],
+        fmt: (n, minor) => n + (minor ? ' minor' : ' major') },
+};
+
+function keyName(k) {
+  const names = KEY_NAMES[currentLang] || KEY_NAMES.en, minor = k.mode === 'minor';
+  return names.fmt(names[minor ? 'minor' : 'major'][k.fifths + 7], minor);
+}
+
+// Pauzy rysowane kształtami — symbole muzyczne Unicode nie mają glifów w fontach systemowych.
+// u = jednostka rysunku (pod tabulaturą 0,1 rem, na pięciolinii ~1/5 odstępu linii)
+function restShape(kind, x, y, u, f) {
+  if (kind === 'whole' || kind === 'half') {  // prostokąt pod (cała) / nad (pół) krótką linią
+    const yl = kind === 'whole' ? y - 3 * u : y + 3 * u, yr = kind === 'whole' ? yl : yl - 3 * u;
+    return `<line class="t-rest-s" x1="${f(x - 6 * u)}" y1="${f(yl)}" x2="${f(x + 6 * u)}" y2="${f(yl)}"/>` +
+           `<rect class="t-rest" x="${f(x - 3.5 * u)}" y="${f(yr)}" width="${f(7 * u)}" height="${f(3 * u)}"/>`;
+  }
+  if (kind === 'quarter') {  // zygzak
+    return `<path class="t-rest-s" style="stroke-width:${f(1.6 * u)}" d="M${f(x - 1.5 * u)},${f(y - 7 * u)} L${f(x + 2 * u)},${f(y - 3 * u)} ` +
+           `L${f(x - 1.5 * u)},${f(y + 1 * u)} L${f(x + 2 * u)},${f(y + 4 * u)} Q${f(x - 3 * u)},${f(y + 3 * u)} ${f(x)},${f(y + 7.5 * u)}"/>`;
+  }
+  const flags = BEAMS[kind] || 1;  // ósemka / szesnastka / trzydziestodwójka: kropki na ukośnym ogonku
+  let svg = `<line class="t-rest-s" style="stroke-width:${f(1.3 * u)}" x1="${f(x + 2.5 * u)}" y1="${f(y - 5 * u)}" x2="${f(x - 1 * u)}" y2="${f(y + (4 + 3 * flags) * u)}"/>`;
+  for (let i = 0; i < flags; i++) {
+    const yy = y - 5 * u + i * 3.5 * u, xx = x + 2.5 * u - i * 1.2 * u;
+    svg += `<circle class="t-rest" cx="${f(xx - 3 * u)}" cy="${f(yy + 0.8 * u)}" r="${f(1.3 * u)}"/>` +
+           `<path class="t-rest-s" style="stroke-width:${f(1.1 * u)}" d="M${f(xx - 3 * u)},${f(yy + 1.8 * u)} Q${f(xx - 1 * u)},${f(yy + 2.2 * u)} ${f(xx)},${f(yy)}"/>`;
+  }
+  return svg;
+}
+
+function renderTabView() {
+  if (!$('tabOutput').classList.contains('show') || currentMode !== 'bass') return;
+  const box = $('tabView');
+  scoreLayout = null;
+  if (!tabDataView || !tabDataView.bars) {  // starszy serwer albo brak nut: tekst
+    box.innerHTML = '';
+    const pre = document.createElement('pre');
+    pre.textContent = tabData || '—';
+    box.appendChild(pre);
+    return;
+  }
+  const cs = getComputedStyle(box);
+  const width = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  const view = tabDataView.notes.every(n => n.staff) ? scoreView : 'tab';  // starszy serwer: tylko TAB
+  const { svg, layout } = scoreSvg(tabDataView, Math.max(width, 240), view);
+  box.innerHTML = svg;
+  scoreLayout = layout;
+  decorateScore();
+}
+
+function scoreSvg(d, width, view) {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const f = v => Math.round(v * 10) / 10;
+  const withStaff = view !== 'tab', withTab = view !== 'staff', tabRhythm = view === 'tab';
+  const bpb = d.beats_per_bar, sub = d.subdivision, slots = bpb * sub;
+  // pięciolinia potrzebuje trochę miejsca na znaki chromatyczne i pauzy między szesnastkami
+  const slotW = rem * (withStaff ? 1.2 : 1.1), barPad = rem * (withStaff ? 1.3 : 0.8), barW = barPad + slots * slotW;
+  const staffX = rem * 1.3, clefX = rem * 2.4;
+  const S = rem * 1.05, tabH = S * (d.strings.length - 1);              // tabulatura: odstęp strun
+  const L = rem * 0.78, fifths = withStaff ? (d.key?.fifths || 0) : 0;   // pięciolinia: odstęp linii
+  const keyX = staffX + rem * 2.7, keyW = Math.abs(fifths) * L;
+  const tsX = withStaff ? keyX + keyW + rem * 0.85 : clefX + rem * 1.75;
+  const leadFor = first => first ? tsX + rem * 1.3
+    : Math.max(withTab ? rem * 3.6 : 0, withStaff ? keyX + keyW + rem * 0.8 : 0);
+
+  // takty -> systemy (wiersze); pełne systemy rozciągnięte do szerokości, ostatni nie
+  const systems = [];
+  for (let b = 0; b < d.bars;) {
+    const lx = leadFor(b === 0);
+    const count = Math.min(Math.max(1, Math.floor((width - lx) / barW)), d.bars - b);
+    const full = b + count < d.bars;
+    systems.push({ first: b, count, lx, w: full ? (width - lx) / count : Math.min(barW, (width - lx) / count) });
+    b += count;
+  }
+
+  // elementy taktów: TAB (nuta + ciąg dalszy za kreską taktową) i pięciolinia (części z łukami)
+  const tabBy = new Map(), staffBy = new Map();
+  const push = (m, bar, it) => (m.get(bar) || m.set(bar, []).get(bar)).push(it);
+  d.notes.forEach((n, i) => {
+    push(tabBy, n.bar, { ...n, note: true, i });
+    (n.tail || []).forEach(t => push(tabBy, t.bar, { ...t, pos: 0, note: true, cont: true, fret: n.fret, string: n.string, pitch: n.pitch, i }));
+    if (withStaff) n.pieces.forEach((p, k) => push(staffBy, p.bar, { ...p, note: true, i, k, last: k === n.pieces.length - 1,
+                                                                    step: n.staff.step, acc: k ? null : n.staff.acc }));
+  });
+  d.rests.forEach(r => { push(tabBy, r.bar, { ...r, note: false }); push(staffBy, r.bar, { ...r, note: false }); });
+  for (const m of [tabBy, staffBy]) m.forEach(items => items.sort((a, b) => a.pos - b.pos));
+
+  const out = [];
+  const yStep = step => (26 - step) * L / 2;   // 26 = A3, górna linia; 22 = D3, środkowa
+  const ell = (cx, cy, rx, ry, deg) => {
+    const a = deg * Math.PI / 180, dx = rx * Math.cos(a), dy = rx * Math.sin(a);
+    return `M${f(cx - dx)},${f(cy - dy)}a${f(rx)},${f(ry)} ${deg} 1,0 ${f(2 * dx)},${f(2 * dy)}` +
+           `a${f(rx)},${f(ry)} ${deg} 1,0 ${f(-2 * dx)},${f(-2 * dy)}Z`;
+  };
+  const headPath = (kind, x, y) => kind === 'whole' ? ell(x, y, L * 0.78, L * 0.48, 0) + ell(x, y, L * 0.36, L * 0.25, 60)
+    : kind === 'half' ? ell(x, y, L * 0.62, L * 0.45, -20) + ell(x, y, L * 0.52, L * 0.2, -30)
+    : ell(x, y, L * 0.62, L * 0.45, -20);
+  const stemW = f(L * 0.12);
+  const flagPath = (x, y, up, n) => {
+    const dd = up ? 1 : -1;
+    let p = '';
+    for (let i = 0; i < n; i++) {
+      const y1 = y + dd * i * L * 0.8;
+      p += `M${f(x)},${f(y1)}C${f(x + 0.1 * L)},${f(y1 + dd * L)} ${f(x + 1.5 * L)},${f(y1 + dd * 1.3 * L)} ${f(x + 0.95 * L)},${f(y1 + dd * 2.9 * L)}` +
+           `C${f(x + 1.2 * L)},${f(y1 + dd * 1.7 * L)} ${f(x + 0.3 * L)},${f(y1 + dd * 1.4 * L)} ${f(x)},${f(y1 + dd * 1.1 * L)}Z`;
+    }
+    return `<path class="s-flag" d="${p}"/>`;
+  };
+  const tiePath = (x1, x2, y, below) => {
+    x2 = Math.max(x2, x1 + L * 0.8);
+    const s = below ? 1 : -1, yy = y + s * L * 0.6, h = Math.min(L * 1.4, (x2 - x1) * 0.25 + L * 0.5), xm = (x1 + x2) / 2;
+    return `<path class="s-tie" d="M${f(x1)},${f(yy)}Q${f(xm)},${f(yy + s * h)} ${f(x2)},${f(yy)}` +
+           `Q${f(xm)},${f(yy + s * (h - L * 0.25))} ${f(x1)},${f(yy)}Z"/>`;
+  };
+  // znaki chromatyczne: 1 krzyżyk, -1 bemol, 0 kasownik; (xc, y) = środek znaku na wysokości nuty
+  const slant = (xa, xb, yc, rise, th) =>
+    `M${f(xa)},${f(yc + rise / 2 + th / 2)}L${f(xb)},${f(yc - rise / 2 + th / 2)}V${f(yc - rise / 2 - th / 2)}L${f(xa)},${f(yc + rise / 2 - th / 2)}Z`;
+  const accGlyph = (acc, xc, y) => {
+    if (acc === 1) {
+      const v = L * 0.22, sl = L * 0.12;
+      return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(xc - v)},${f(y - L * 1.3 + sl)}V${f(y + L * 1.4 + sl)}M${f(xc + v)},${f(y - L * 1.4 - sl)}V${f(y + L * 1.3 - sl)}"/>` +
+             `<path class="s-acc" d="${slant(xc - L * 0.5, xc + L * 0.5, y - L * 0.4, L * 0.28, L * 0.26)}${slant(xc - L * 0.5, xc + L * 0.5, y + L * 0.4, L * 0.28, L * 0.26)}"/>`;
+    }
+    if (acc === -1) {
+      const x = xc - L * 0.3;
+      return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(x)},${f(y - L * 1.9)}V${f(y + L * 0.55)}"/>` +
+             `<path class="s-acc" fill-rule="evenodd" d="M${f(x)},${f(y + L * 0.55)}C${f(x + L * 0.6)},${f(y + L * 0.2)} ${f(x + L * 1.05)},${f(y - L * 0.1)} ${f(x + L * 0.85)},${f(y - L * 0.5)}` +
+             `C${f(x + L * 0.65)},${f(y - L * 0.85)} ${f(x + L * 0.15)},${f(y - L * 0.55)} ${f(x)},${f(y - L * 0.25)}Z` +
+             `M${f(x + L * 0.06)},${f(y + L * 0.32)}C${f(x + L * 0.45)},${f(y + L * 0.08)} ${f(x + L * 0.72)},${f(y - L * 0.18)} ${f(x + L * 0.6)},${f(y - L * 0.38)}` +
+             `C${f(x + L * 0.48)},${f(y - L * 0.58)} ${f(x + L * 0.2)},${f(y - L * 0.36)} ${f(x + L * 0.06)},${f(y - L * 0.12)}Z"/>`;
+    }
+    const v = L * 0.24;
+    return `<path class="s-acc-s" style="stroke-width:${stemW}" d="M${f(xc - v)},${f(y - L * 1.35)}V${f(y + L * 0.55)}M${f(xc + v)},${f(y - L * 0.55)}V${f(y + L * 1.35)}"/>` +
+           `<path class="s-acc" d="${slant(xc - v, xc + v, y - L * 0.38, L * 0.2, L * 0.24)}${slant(xc - v, xc + v, y + L * 0.38, L * 0.2, L * 0.24)}"/>`;
+  };
+  const timeSig = (x, ya, yb, size) => out.push(
+    `<text class="t-ts" x="${f(x)}" y="${f(ya)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${bpb}</text>`,
+    `<text class="t-ts" x="${f(x)}" y="${f(yb)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">4</text>`);
+  const barLine = (g, y0, y1) => {
+    const xe = g.bx + g.w;
+    if (g.bar === d.bars - 1) {  // podwójna kreska na końcu utworu
+      out.push(`<line class="t-bar" x1="${f(xe - 5)}" y1="${f(y0)}" x2="${f(xe - 5)}" y2="${f(y1)}"/>`,
+               `<line class="t-bar-end" x1="${f(xe - 1.5)}" y1="${f(y0)}" x2="${f(xe - 1.5)}" y2="${f(y1)}"/>`);
+    } else {
+      out.push(`<line class="t-bar" x1="${f(xe)}" y1="${f(y0)}" x2="${f(xe)}" y2="${f(y1)}"/>`);
+    }
+  };
+
+  // Geometria pięciolinii w takcie (y względem górnej linii): ogonki, belki, zasięg w pionie
+  function staffGeom(items) {
+    const groups = [];
+    let g = null;
+    for (const it of items) {
+      const beams = it.note ? (BEAMS[it.kind] || 0) : 0, beat = Math.floor(it.pos + 1e-6);
+      if (beams && g && g.beat === beat) { g.items.push(it); continue; }
+      g = beams ? { beat, items: [it] } : null;
+      if (g) groups.push(g);
+    }
+    const notes = items.filter(it => it.note);
+    for (const it of notes) {
+      it.y = yStep(it.step);
+      it.up = it.step < 22;  // od środkowej linii w górę ogonek w dół
+      const len = L * (it.kind === '32nd' ? 4.25 : 3.5);
+      it.end = it.kind === 'whole' ? it.y : it.up ? Math.min(it.y - len, 2 * L) : Math.max(it.y + len, 2 * L);
+    }
+    for (const gr of groups) {
+      if (gr.items.length < 2) continue;
+      const steps = gr.items.map(it => it.step), up = (Math.max(...steps) + Math.min(...steps)) / 2 < 22;
+      const len = L * (gr.items.some(it => it.kind === '32nd') ? 4.25 : 3.5);
+      const beamY = up ? Math.min(2 * L, ...gr.items.map(it => it.y - len))
+                       : Math.max(2 * L, ...gr.items.map(it => it.y + len));
+      gr.items.forEach(it => { it.up = up; it.end = beamY; });
+    }
+    let top = 0, bot = 4 * L;
+    for (const it of notes) {
+      top = Math.min(top, it.y - L * 1.5, it.end - L * 0.3, it.acc != null ? it.y - L * 2 : 0);
+      bot = Math.max(bot, it.y + L * 1.5, it.end + L * 0.3);
+    }
+    for (const gr of groups) {
+      if (!gr.items.some(it => it.triplet)) continue;
+      const e = gr.items[0].end;
+      if (gr.items[0].up) top = Math.min(top, e - L * 1.7); else bot = Math.max(bot, e + L * 1.7);
+    }
+    return { groups, top, bot };
+  }
+
+  const ties = new Map();  // nuta -> koniec poprzedniej części (łuk może przejść do kolejnego systemu)
+  function drawStaff(y0, sys, si, geos, sg, xEnd) {
+    for (let i = 0; i < 5; i++) {
+      out.push(`<line class="s-line" x1="${f(staffX)}" y1="${f(y0 + i * L)}" x2="${f(xEnd)}" y2="${f(y0 + i * L)}"/>`);
+    }
+    out.push(`<path class="s-clef" transform="translate(${f(staffX + rem * 0.4)} ${f(y0 + L)}) scale(${Math.round(L * 100) / 100})" d="${F_CLEF}"/>`);
+    const keySteps = fifths > 0 ? SHARP_STEPS : FLAT_STEPS;
+    for (let i = 0; i < Math.abs(fifths); i++) out.push(accGlyph(Math.sign(fifths), keyX + L * (0.5 + i), y0 + yStep(keySteps[i])));
+    if (si === 0) timeSig(tsX, y0 + L, y0 + 3 * L, L * 2.3);
+    out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(y0 + 4 * L)}"/>`);
+    const dots = (x, y, n) => { for (let i = 0; i < n; i++) out.push(`<circle class="s-dot" cx="${f(x + i * L * 0.45)}" cy="${f(y)}" r="${f(L * 0.16)}"/>`); };
+    const ledger = (x, y) => out.push(`<line class="s-ledger" x1="${f(x - L * 0.95)}" y1="${f(y)}" x2="${f(x + L * 0.95)}" y2="${f(y)}"/>`);
+
+    geos.forEach((g, k) => {
+      barLine(g, y0, y0 + 4 * L);
+      const items = staffBy.get(g.bar) || [], { groups } = sg[k];
+      const xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
+      const stemX = it => xOf(it.pos) + (it.up ? 1 : -1) * L * 0.56;
+      const beamed = new Set(groups.filter(gr => gr.items.length > 1).flatMap(gr => gr.items));
+      for (const it of items) {
+        const x = xOf(it.pos);
+        if (!it.note) {
+          const u = L * 0.21;
+          const yy = it.kind === 'whole' ? yStep(24) + 3 * u : it.kind === 'half' ? yStep(22) - 3 * u : yStep(22);
+          out.push(`<g class="s-rests">${restShape(it.kind, x, y0 + yy, u, f)}</g>`);
+          dots(x + L * 0.9, y0 + yStep(23), it.dots);
+          continue;
+        }
+        const y = y0 + it.y;
+        for (let ls = 16; ls >= it.step; ls -= 2) ledger(x, y0 + yStep(ls));   // linie dodane pod
+        for (let ls = 28; ls <= it.step; ls += 2) ledger(x, y0 + yStep(ls));   // i nad pięciolinią
+        out.push(`<path class="s-head" data-n="${it.i}" fill-rule="evenodd" d="${headPath(it.kind, x, y)}"/>`);
+        if (it.acc != null) out.push(accGlyph(it.acc, x - L * 1.45, y));
+        dots(x + L * 1.05, it.step % 2 === 0 ? y - L / 2 : y, it.dots);  // kropka na linii idzie do pola wyżej
+        if (it.kind !== 'whole') {
+          const sx = stemX(it), ye = y0 + it.end;
+          out.push(`<line class="s-stem" style="stroke-width:${stemW}" x1="${f(sx)}" y1="${f(y + (it.up ? -0.2 : 0.2) * L)}" x2="${f(sx)}" y2="${f(ye)}"/>`);
+          const nb = BEAMS[it.kind] || 0;
+          if (nb && !beamed.has(it)) out.push(flagPath(sx, ye, it.up, nb));
+        }
+        // łuk od poprzedniej części tej samej nuty (także przez koniec systemu)
+        const below = it.kind === 'whole' ? it.step < 22 : it.up;
+        const prev = it.k > 0 && ties.get(it.i);
+        if (prev) {
+          if (prev.si === si) out.push(tiePath(prev.x, x - L * 0.75, prev.y, prev.below));
+          else out.push(tiePath(prev.x, prev.xEnd + rem * 0.3, prev.y, prev.below), tiePath(sys.lx - rem * 0.7, x - L * 0.75, y, prev.below));
+          ties.delete(it.i);
+        }
+        if (!it.last) ties.set(it.i, { x: x + L * 0.75, y, below, si, xEnd });
+      }
+      for (const gr of groups) {
+        const its = gr.items, xs = its.map(stemX), up = its[0].up, by = y0 + its[0].end;
+        const bt = L * 0.5, inward = up ? 1 : -1;
+        const beam = (x1, x2, lvl) => {
+          const yb = by + inward * lvl * L * 0.78;
+          out.push(`<rect class="s-beam" x="${f(x1 - stemW / 2)}" y="${f(up ? yb : yb - bt)}" width="${f(Math.max(x2 - x1, 1) + stemW)}" height="${f(bt)}"/>`);
+        };
+        if (its.length > 1) {
+          beam(xs[0], xs[xs.length - 1], 0);
+          for (let lvl = 2; lvl <= 3; lvl++) {
+            its.forEach((it, i) => {
+              if ((BEAMS[it.kind] || 0) < lvl) return;
+              const next = its[i + 1], prev = its[i - 1];
+              if (next && (BEAMS[next.kind] || 0) >= lvl) beam(xs[i], xs[i + 1], lvl - 1);
+              else if (!(prev && (BEAMS[prev.kind] || 0) >= lvl)) {  // krótka belka
+                beam(next ? xs[i] : xs[i] - L * 1.1, next ? xs[i] + L * 1.1 : xs[i], lvl - 1);
+              }
+            });
+          }
+        }
+        if (its.some(it => it.triplet)) {
+          const mid = (xs[0] + xs[xs.length - 1]) / 2;
+          out.push(`<text class="t-trip" x="${f(mid)}" y="${f(by - inward * L * 1.1)}" font-size="${f(L * 1.15)}" text-anchor="middle" dominant-baseline="central">3</text>`);
+        }
+      }
+    });
+  }
+
+  function drawTab(y0, si, geos, xEnd) {
+    const yEnd = y0 + tabH, fretSize = rem * 0.95;
+    for (let s = 0; s < d.strings.length; s++) {
+      const y = f(y0 + s * S);
+      out.push(`<line class="t-line" x1="${f(staffX)}" y1="${y}" x2="${f(xEnd)}" y2="${y}"/>`,
+               `<text class="t-name" x="${f(rem * 0.55)}" y="${y}" font-size="${f(rem * 0.72)}" text-anchor="middle" dominant-baseline="central">${esc(d.strings[s])}</text>`);
+    }
+    // TAB i metrum w rozmiarze jak dla 4 strun, wyśrodkowane (5 strun: nie rosną)
+    const ch3 = Math.min(tabH, S * 3), yc = y0 + tabH / 2;
+    ['T', 'A', 'B'].forEach((ch, i) => out.push(
+      `<text class="t-clef" x="${f(clefX)}" y="${f(yc + ch3 * (i - 1) / 3)}" font-size="${f(ch3 / 3)}" text-anchor="middle" dominant-baseline="central">${ch}</text>`));
+    if (si === 0) timeSig(tsX, yc - ch3 * 0.25, yc + ch3 * 0.25, ch3 * 0.52);
+    out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(yEnd)}"/>`);
+    geos.forEach(g => {
+      barLine(g, y0, yEnd);
+      const items = tabBy.get(g.bar) || [], xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
+      for (const n of items) {
+        if (!n.note) continue;
+        // nuta trzymana z poprzedniego taktu: próg w nawiasie; poza zakresem stroju: „?” na skrajnej strunie
+        const unk = n.fret == null, fr = unk ? '?' : n.fret;
+        const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = n.cont ? `(${fr})` : String(fr);
+        const size = n.cont ? fretSize * 0.8 : fretSize, kw = size * 0.62 * txt.length + rem * 0.3;
+        const tip = unk ? `<title>${esc(t('out_title').replace('{x}', pitchName(n.pitch)))}</title>` : '';
+        out.push(`<rect class="t-knock" x="${f(x - kw / 2)}" y="${f(y - S * 0.42)}" width="${f(kw)}" height="${f(S * 0.84)}"/>`,
+                 `<text class="${n.cont ? 't-cont' : 't-fret'}${unk ? ' t-out' : ''}" data-n="${n.i}" x="${x}" y="${y}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${txt}${tip}</text>`);
+      }
+      if (tabRhythm) out.push(...rhythmMarks(items, xOf, yEnd + rem * 0.75, rem * 2.0, rem, f));
+    });
+  }
+
+  const layout = { bars: [], systems: [], beatsPerBar: bpb, sub, rem };
+  let y = 0;
+  const hdr = tuningHeader(d.tuning, withStaff);
+  if (hdr) {
+    out.push(`<text class="t-hdr" x="${f(staffX)}" y="${f(rem * 0.95)}" font-size="${f(rem * 0.8)}">${esc(hdr)}</text>`);
+    y = rem * 1.5;
+  }
+  systems.forEach((sys, si) => {
+    const sysTop = y, xEnd = sys.lx + sys.count * sys.w, scale = sys.w / barW;
+    const geos = Array.from({ length: sys.count }, (_, k) => (
+      { bar: sys.first + k, bx: sys.lx + k * sys.w, w: sys.w, pad: barPad * scale, sw: slotW * scale }));
+    out.push(`<text class="t-num" x="${f(sys.lx)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
+    let yc = sysTop + rem * 1.6, linesTop = null, linesBot = 0;
+    if (withStaff) {
+      const sg = geos.map(g => staffGeom(staffBy.get(g.bar) || []));
+      const asc = Math.max(L * 0.6, -Math.min(...sg.map(s => s.top)));
+      const desc = Math.max(L * 0.6, Math.max(...sg.map(s => s.bot)) - 4 * L);
+      const y0 = yc + asc;
+      drawStaff(y0, sys, si, geos, sg, xEnd);
+      linesTop = y0;
+      linesBot = y0 + 4 * L;
+      yc = linesBot + desc;
+    }
+    if (withTab) {
+      const y0 = yc + (withStaff ? rem * 1.0 : rem * 0.2);
+      drawTab(y0, si, geos, xEnd);
+      if (withStaff) out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(linesTop)}" x2="${f(staffX)}" y2="${f(y0 + tabH)}"/>`);
+      if (linesTop === null) linesTop = y0;
+      linesBot = y0 + tabH;
+      yc = linesBot + (tabRhythm ? rem * 3.85 : rem * 0.6);
+    }
+    const sysBot = yc + rem * 0.4;
+    layout.systems.push({ top: sysTop, bottom: sysBot });
+    geos.forEach(g => layout.bars.push({ ...g, sys: si, y0: linesTop - rem * 0.5, y1: linesBot + rem * 0.5, top: sysTop, bottom: sysBot }));
+    y = sysBot + rem * 0.8;
+  });
+  const h = f(y - rem * 0.8 + rem * 0.4);
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${f(width)}" height="${h}" viewBox="0 0 ${f(width)} ${h}" role="img">${out.join('')}</svg>`, layout };
+}
+
+// Rytm pod tabulaturą: ogonki, belki w obrębie ćwierćnuty, chorągiewki, kropki, triole, pauzy
+function rhythmMarks(items, xOf, yTop, stemLen, rem, f) {
+  const out = [], yBot = yTop + stemLen, beamH = rem * 0.26, beamGap = rem * 0.42;
+  const groups = [];
+  let group = null;
+  for (const it of items) {
+    const beams = it.note ? (BEAMS[it.kind] || 0) : 0;
+    const beat = Math.floor(it.pos + 1e-6);
+    if (beams && group && group.beat === beat) { group.items.push(it); continue; }
+    group = beams ? { beat, items: [it] } : null;
+    if (group) groups.push(group);
+  }
+  const beamed = new Set(groups.filter(g => g.items.length > 1).flatMap(g => g.items));
+  const dots = (x, y, n) => { for (let i = 0; i < n; i++) out.push(`<circle class="t-dot" cx="${f(x + rem * (0.4 + 0.3 * i))}" cy="${f(y)}" r="${f(rem * 0.11)}"/>`); };
+
+  for (const it of items) {
+    const x = xOf(it.pos);
+    if (!it.note) {
+      out.push(restShape(it.kind, x, yTop + stemLen * 0.45, rem * 0.1, f));
+      dots(x + rem * 0.25, yTop + stemLen * 0.35, it.dots);
+      continue;
+    }
+    if (it.kind === 'whole') { dots(x, yTop + rem * 0.3, it.dots); continue; }
+    const yEnd = it.kind === 'half' ? yTop + stemLen * 0.5 : yBot;  // półnuta: krótszy ogonek
+    out.push(`<line class="t-stem" x1="${f(x)}" y1="${f(yTop)}" x2="${f(x)}" y2="${f(yEnd)}"/>`);
+    dots(x, yEnd - rem * 0.15, it.dots);
+    const beams = BEAMS[it.kind] || 0;
+    if (beams && !beamed.has(it)) {  // pojedyncza ósemka/szesnastka: chorągiewki
+      for (let lvl = 0; lvl < beams; lvl++) {
+        const y = yBot - lvl * beamGap;
+        out.push(`<line class="t-stem" x1="${f(x)}" y1="${f(y)}" x2="${f(x + rem * 0.55)}" y2="${f(y - rem * 0.5)}"/>`);
+      }
+    }
+  }
+
+  for (const g of groups) {
+    const xs = g.items.map(it => xOf(it.pos));
+    if (g.items.length > 1) {
+      out.push(`<rect class="t-beam" x="${f(xs[0])}" y="${f(yBot - beamH)}" width="${f(xs[xs.length - 1] - xs[0])}" height="${f(beamH)}"/>`);
+      for (let lvl = 2; lvl <= 3; lvl++) {
+        const y = yBot - (lvl - 1) * beamGap - beamH;
+        g.items.forEach((it, i) => {
+          if ((BEAMS[it.kind] || 0) < lvl) return;
+          const next = g.items[i + 1], prev = g.items[i - 1];
+          if (next && (BEAMS[next.kind] || 0) >= lvl) {
+            out.push(`<rect class="t-beam" x="${f(xs[i])}" y="${f(y)}" width="${f(xs[i + 1] - xs[i])}" height="${f(beamH)}"/>`);
+          } else if (!(prev && (BEAMS[prev.kind] || 0) >= lvl)) {  // krótka belka
+            const len = rem * 0.55, x0 = next ? xs[i] : xs[i] - len;
+            out.push(`<rect class="t-beam" x="${f(x0)}" y="${f(y)}" width="${f(len)}" height="${f(beamH)}"/>`);
+          }
+        });
+      }
+    }
+    if (g.items.some(it => it.triplet)) {
+      const mid = (xs[0] + xs[xs.length - 1]) / 2;
+      out.push(`<text class="t-trip" x="${f(mid)}" y="${f(yBot + rem * 0.8)}" font-size="${f(rem * 0.8)}" text-anchor="middle" dominant-baseline="central">3</text>`);
+    }
+  }
+  return out;
+}
+
+let tabResizeTimer = null;
+new ResizeObserver(() => {
+  clearTimeout(tabResizeTimer);
+  tabResizeTimer = setTimeout(renderTabView, 80);
+}).observe($('tabView'));
+
+function setScoreView(view) {
+  scoreView = ['tab', 'staff', 'both'].includes(view) ? view : 'tab';
+  document.querySelectorAll('#viewSwitch button').forEach(b => b.classList.toggle('active', b.dataset.view === scoreView));
+  try { localStorage.setItem('basslift_view', scoreView); } catch {}
+  renderTabView();
+}
+document.querySelectorAll('#viewSwitch button').forEach(b => b.addEventListener('click', () => setScoreView(b.dataset.view)));
+try { setScoreView(localStorage.getItem('basslift_view') || 'tab'); } catch {}
+
+// ─── Odtwarzacz: oryginał / podkład bez basu / bas, kursor na zapisie, pętla, zwolnienie ───
+// Jeden element <audio>; syntezator nut i klik metronomu planowane w Web Audio według czasu nagrania.
+const player = $('playerAudio');
+let playerTracks = {};          // mix | backing | bass -> URL
+let playerAudioPaths = null;    // ścieżki na serwerze (do zapisu podkładu)
+let playerTrack = 'mix';
+let playerWant = 0;             // pozycja do ustawienia, gdy nagranie się wczyta
+let synthOn = false, clickOn = false;
+let playingNote = -1, cursorSys = -1, noteEls = new Map();
+const PLAY_ICON = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg>';
+const PAUSE_ICON = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z"/></svg>';
+player.preservesPitch = true;   // zwolnienie bez zmiany wysokości
+player.webkitPreservesPitch = true;
+
+const fmtTime = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+
+function beatToTime(b) {
+  const bt = tabDataView?.beat_times || [];
+  if (bt.length < 2) return 0;
+  const i = Math.min(Math.max(Math.floor(b), 0), bt.length - 2);
+  return bt[i] + (b - i) * (bt[i + 1] - bt[i]);
+}
+function timeToBeat(t) {
+  const bt = tabDataView?.beat_times || [];
+  if (bt.length < 2) return 0;
+  let lo = 0, hi = bt.length - 2;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bt[mid] <= t) lo = mid; else hi = mid - 1; }
+  return lo + (t - bt[lo]) / (bt[lo + 1] - bt[lo]);
+}
+const loopTimes = () => [beatToTime(loop.a * tabDataView.beats_per_bar), beatToTime((loop.b + 1) * tabDataView.beats_per_bar)];
+
+// Nowa piosenka: ścieżki z serwera + oryginalny plik z dysku (nie przesyłany drugi raz)
+function playerNewSong(data, mixUrl) {
+  player.pause();
+  if (playerTracks.mix) URL.revokeObjectURL(playerTracks.mix);
+  const base = $('backendUrl').value.trim();
+  playerAudioPaths = data.audio || null;
+  playerTracks = { mix: mixUrl };
+  if (data.audio) { playerTracks.backing = base + data.audio.backing; playerTracks.bass = base + data.audio.bass; }
+  document.querySelectorAll('#trackSwitch button').forEach(b => { b.disabled = !playerTracks[b.dataset.track]; });
+  loop = null;
+  player.removeAttribute('data-src');
+  loadTrack(playerTracks[playerTrack] ? playerTrack : playerTracks.mix ? 'mix' : 'backing', 0);
+}
+
+function loadTrack(name, at) {
+  const url = playerTracks[name];
+  if (!url) return;
+  playerTrack = name;
+  document.querySelectorAll('#trackSwitch button').forEach(b => b.classList.toggle('active', b.dataset.track === name));
+  try { localStorage.setItem('basslift_track', name); } catch {}
+  if (player.dataset.src === url) return;
+  const wasPlaying = !player.paused;
+  playerWant = at ?? player.currentTime ?? 0;
+  player.dataset.src = url;
+  player.src = url;
+  player.addEventListener('loadedmetadata', () => {
+    player.playbackRate = player.defaultPlaybackRate = playerSpeed();
+    try { player.currentTime = Math.min(playerWant, player.duration || playerWant); } catch {}
+    if (wasPlaying) player.play().catch(() => {});
+    updatePlayerUi();
+  }, { once: true });
+}
+
+const playerSpeed = () => parseFloat($('speedSelect').value) || 1;
+
+function playerToggle() {
+  if (!player.src) return;
+  if (player.paused) {
+    audioCtx();  // Web Audio wymaga gestu użytkownika — to jest ten gest
+    if (loop?.on) { const [a, b] = loopTimes(); if (player.currentTime < a || player.currentTime >= b - 0.05) player.currentTime = a; }
+    player.play().catch(e => showError(t('err_prefix') + e.message));
+  } else {
+    player.pause();
+  }
+}
+
+function seekTo(t) {
+  if (!player.src) return;
+  playerWant = Math.max(0, Math.min(t, player.duration || t));  // przed wczytaniem: ustawi to loadedmetadata
+  if (player.readyState >= 1) player.currentTime = playerWant;
+  followReset();
+  updateCursor(true);
+  updatePlayerUi();
+}
+
+function seekBars(delta) {
+  if (!tabDataView) return;
+  const bpb = tabDataView.beats_per_bar, b = timeToBeat(player.currentTime + 0.05);
+  const bar = Math.max(0, Math.min(tabDataView.bars - 1, Math.floor(b / bpb) + delta));
+  seekTo(beatToTime(bar * bpb));
+}
+
+// Po nowym wyniku (także ponownej transkrypcji): synchronizacja syntezatora i kursora
+function playerResync() {
+  if (loop && tabDataView && loop.b >= tabDataView.bars) loop = null;
+  followReset();
+  updateLoopUi();
+  updateCursor(false);
+}
+
+function updatePlayerUi() {
+  $('playBtn').innerHTML = player.paused ? PLAY_ICON : PAUSE_ICON;
+  const dur = player.duration || 0;
+  $('playTime').textContent = fmtTime(player.currentTime) + ' / ' + fmtTime(dur);
+  if (!seekDragging) { $('seekBar').max = dur || 1; $('seekBar').value = player.currentTime || 0; }
+}
+
+function updateLoopUi() {
+  const btn = $('loopBtn');
+  btn.textContent = !loop ? t('loop_off') : loop.a === loop.b ? t('loop_bar').replace('{a}', loop.a + 1)
+    : t('loop_bars').replace('{a}', loop.a + 1).replace('{b}', loop.b + 1);
+  btn.classList.toggle('active', !!loop?.on);
+  $('loopClear').style.display = loop ? '' : 'none';
+  drawLoop();
+}
+
+function setLoop(a, b, on = true) {
+  loop = { a: Math.min(a, b), b: Math.max(a, b), on };
+  updateLoopUi();
+  if (on && !player.paused) {
+    const [ta, tb] = loopTimes();
+    if (player.currentTime < ta || player.currentTime >= tb) seekTo(ta);
+  }
+}
+
+// Kursor, pętla i podświetlanie nut — dokładane do SVG po każdym rysowaniu
+function decorateScore() {
+  const svg = $('tabView').querySelector('svg');
+  if (!svg || !scoreLayout) return;
+  const ns = 'http://www.w3.org/2000/svg';
+  const loopG = document.createElementNS(ns, 'g');
+  loopG.id = 'loopLayer';
+  svg.insertBefore(loopG, svg.firstChild);
+  const cur = document.createElementNS(ns, 'line');
+  cur.id = 'playCursor';
+  cur.setAttribute('class', 'p-cursor');
+  svg.appendChild(cur);
+  noteEls = new Map();
+  svg.querySelectorAll('[data-n]').forEach(el => {
+    const k = +el.dataset.n;
+    (noteEls.get(k) || noteEls.set(k, []).get(k)).push(el);
+  });
+  playingNote = -1;
+  cursorSys = -1;
+  drawLoop();
+  updateCursor(false);
+}
+
+function drawLoop() {
+  const g = document.getElementById('loopLayer');
+  if (!g || !scoreLayout) return;
+  g.innerHTML = '';
+  if (!loop) return;
+  scoreLayout.bars.filter(b => b.bar >= loop.a && b.bar <= loop.b).forEach(b => {
+    const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    r.setAttribute('class', 'p-loop');
+    r.setAttribute('x', b.bx);
+    r.setAttribute('y', b.y0);
+    r.setAttribute('width', b.w);
+    r.setAttribute('height', b.y1 - b.y0);
+    if (!loop.on) r.style.opacity = 0.05;
+    g.appendChild(r);
+  });
+}
+
+// x kursora: tuż przed główką / numerem progu nuty, która zaczyna się w tym miejscu
+function barX(b, pos) {
+  return Math.min(b.bx + b.pad + (pos * scoreLayout.sub + 0.5) * b.sw - scoreLayout.rem * 0.65, b.bx + b.w - 2);
+}
+
+function updateCursor(scroll) {
+  const cur = document.getElementById('playCursor');
+  if (!cur || !scoreLayout || !tabDataView) return;
+  const t = player.readyState >= 1 ? player.currentTime : playerWant, bpb = tabDataView.beats_per_bar;
+  let beat = Math.max(0, timeToBeat(t)), bar = Math.floor(beat / bpb);
+  if (bar >= scoreLayout.bars.length) { bar = scoreLayout.bars.length - 1; beat = (bar + 1) * bpb; }
+  const b = scoreLayout.bars[bar], x = barX(b, beat - bar * bpb);
+  cur.setAttribute('x1', x); cur.setAttribute('x2', x);
+  cur.setAttribute('y1', b.y0); cur.setAttribute('y2', b.y1);
+
+  // grana nuta (wyszukiwanie binarne po początkach)
+  const notes = tabDataView.notes;
+  let lo = 0, hi = notes.length - 1, idx = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (notes[mid].start <= t + 0.02) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+  if (idx >= 0 && (player.paused || t >= notes[idx].end)) idx = -1;
+  if (idx !== playingNote) {
+    (noteEls.get(playingNote) || []).forEach(el => el.classList.remove('playing'));
+    (noteEls.get(idx) || []).forEach(el => el.classList.add('playing'));
+    playingNote = idx;
+  }
+
+  // zapis przewija się za kursorem, gdy ten przejdzie do niewidocznego systemu
+  if (scroll && b.sys !== cursorSys) {
+    const box = $('tabView'), svg = box.querySelector('svg');
+    const top = svg.offsetTop + b.top, bottom = svg.offsetTop + b.bottom;
+    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
+      box.scrollTo({ top: Math.max(0, top - box.clientHeight * 0.15), behavior: 'smooth' });
+    }
+  }
+  cursorSys = b.sys;
+}
+
+let playerRaf = null;
+function playerFrame() {
+  if (player.paused) { playerRaf = null; return; }
+  if (loop?.on && tabDataView) {
+    const [a, b] = loopTimes();
+    if (player.currentTime >= b - 0.01) { player.currentTime = a; followReset(); }
+  }
+  updateCursor(true);
+  updatePlayerUi();
+  playerRaf = requestAnimationFrame(playerFrame);
+}
+
+// ── syntezator nut i klik zgrany z utworem (Web Audio) ──
+function audioCtx() {
+  if (!metroAudioCtx) metroAudioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (metroAudioCtx.state === 'suspended') metroAudioCtx.resume();
+  return metroAudioCtx;
+}
+
+let synthBus = null, followTimer = null, followNote = 0, followBeat = 0, followNodes = [];
+const FOLLOW_AHEAD = 0.2;  // s nagrania planowane z wyprzedzeniem
+
+function synthNote(midi, when, dur) {
+  const ctx = audioCtx();
+  if (!synthBus) {
+    synthBus = ctx.createGain();
+    synthBus.gain.value = 0.45;
+    synthBus.connect(ctx.destination);
+  }
+  const f0 = 440 * Math.pow(2, (midi - 69) / 12), end = when + Math.max(0.05, dur);
+  const saw = ctx.createOscillator(), sine = ctx.createOscillator(), lp = ctx.createBiquadFilter(), g = ctx.createGain();
+  saw.type = 'sawtooth'; saw.frequency.value = f0;
+  sine.type = 'sine'; sine.frequency.value = f0;
+  lp.type = 'lowpass'; lp.Q.value = 1.5;
+  lp.frequency.setValueAtTime(Math.min(5000, f0 * 16), when);       // szarpnięcie: jasny atak, potem ciemniej
+  lp.frequency.setTargetAtTime(Math.max(220, f0 * 3), when, 0.12);
+  g.gain.setValueAtTime(0, when);
+  g.gain.linearRampToValueAtTime(0.6, when + 0.006);
+  g.gain.setTargetAtTime(0.3, when + 0.006, 0.15);
+  g.gain.setTargetAtTime(0, end, 0.025);
+  saw.connect(lp); sine.connect(lp); lp.connect(g); g.connect(synthBus);
+  saw.start(when); sine.start(when);
+  saw.stop(end + 0.2); sine.stop(end + 0.2);
+  followNodes.push({ end: end + 0.2, stop: () => {
+    const now = ctx.currentTime;
+    g.gain.cancelScheduledValues(now);
+    g.gain.setTargetAtTime(0, now, 0.01);
+    try { saw.stop(now + 0.05); sine.stop(now + 0.05); } catch {}
+  } });
+}
+
+function followReset() {
+  followNodes.forEach(n => n.stop());
+  followNodes = [];
+  const t = player.currentTime || 0, notes = tabDataView?.notes || [], beats = tabDataView?.beat_times || [];
+  followNote = notes.findIndex(n => n.end > t + 0.005);
+  if (followNote < 0) followNote = notes.length;
+  followBeat = beats.findIndex(b => b >= t - 0.005);
+  if (followBeat < 0) followBeat = beats.length;
+}
+
+function followTick() {
+  if (player.paused || !tabDataView) return;
+  const ctx = audioCtx(), rate = player.playbackRate || 1, now = player.currentTime;
+  let horizon = now + FOLLOW_AHEAD * rate;
+  if (loop?.on) horizon = Math.min(horizon, loopTimes()[1]);
+  const at = mt => ctx.currentTime + Math.max(0, (mt - now) / rate);
+  const notes = tabDataView.notes, beats = tabDataView.beat_times, bpb = tabDataView.beats_per_bar;
+  while (followNote < notes.length && notes[followNote].start < horizon) {
+    const n = notes[followNote++], s = Math.max(n.start, now);
+    if (synthOn && n.end > now) synthNote(n.pitch, at(s), (n.end - s) / rate);
+  }
+  while (followBeat < beats.length && beats[followBeat] < horizon) {
+    const i = followBeat++;
+    if (clickOn && beats[i] >= now - 0.01) metroPlayClick(at(beats[i]), i % bpb === 0);
+  }
+  followNodes = followNodes.filter(n => n.end > ctx.currentTime);
+}
+
+player.addEventListener('play', () => {
+  followReset();
+  clearInterval(followTimer);
+  followTimer = setInterval(followTick, 25);
+  if (!playerRaf) playerRaf = requestAnimationFrame(playerFrame);
+  updatePlayerUi();
+});
+player.addEventListener('pause', () => {
+  clearInterval(followTimer);
+  followReset();
+  updateCursor(false);
+  updatePlayerUi();
+});
+player.addEventListener('seeked', () => { followReset(); updateCursor(true); updatePlayerUi(); });
+player.addEventListener('ratechange', followReset);
+player.addEventListener('timeupdate', () => { if (player.paused) updatePlayerUi(); });
+player.addEventListener('durationchange', updatePlayerUi);
+player.addEventListener('error', () => {
+  // np. format oryginału, którego przeglądarka nie odtwarza — zostaje podkład i bas
+  if (playerTrack === 'mix' && playerTracks.backing) {
+    document.querySelector('#trackSwitch [data-track="mix"]').disabled = true;
+    delete playerTracks.mix;
+    loadTrack('backing');
+  }
+});
+
+let seekDragging = false;
+$('seekBar').addEventListener('input', e => { seekDragging = true; $('playTime').textContent = fmtTime(+e.target.value) + ' / ' + fmtTime(player.duration); });
+$('seekBar').addEventListener('change', e => { seekDragging = false; seekTo(+e.target.value); });
+$('playBtn').addEventListener('click', playerToggle);
+document.querySelectorAll('#trackSwitch button').forEach(b => b.addEventListener('click', () => loadTrack(b.dataset.track)));
+$('speedSelect').addEventListener('change', () => {
+  player.playbackRate = player.defaultPlaybackRate = playerSpeed();
+  try { localStorage.setItem('basslift_speed', $('speedSelect').value); } catch {}
+});
+$('synthToggle').addEventListener('change', e => {
+  synthOn = e.target.checked;
+  try { localStorage.setItem('basslift_synth', synthOn ? '1' : ''); } catch {}
+  followReset();
+});
+$('clickToggle').addEventListener('change', e => {
+  clickOn = e.target.checked;
+  try { localStorage.setItem('basslift_click', clickOn ? '1' : ''); } catch {}
+  followReset();
+});
+$('loopBtn').addEventListener('click', () => {
+  if (!tabDataView) return;
+  if (loop) { setLoop(loop.a, loop.b, !loop.on); return; }
+  // bez zaznaczenia: zapętl takt pod kursorem
+  const bar = Math.max(0, Math.min(tabDataView.bars - 1, Math.floor(timeToBeat(player.currentTime + 0.01) / tabDataView.beats_per_bar)));
+  setLoop(bar, bar);
+});
+$('loopClear').addEventListener('click', () => { loop = null; updateLoopUi(); });
+try {
+  const sp = localStorage.getItem('basslift_speed');
+  if (sp && [...$('speedSelect').options].some(o => o.value === sp)) $('speedSelect').value = sp;
+  const tr = localStorage.getItem('basslift_track');
+  if (['mix', 'backing', 'bass'].includes(tr)) playerTrack = tr;
+  synthOn = $('synthToggle').checked = !!localStorage.getItem('basslift_synth');
+  clickOn = $('clickToggle').checked = !!localStorage.getItem('basslift_click');
+} catch {}
+document.querySelectorAll('#trackSwitch button').forEach(b => b.classList.toggle('active', b.dataset.track === playerTrack));
+updatePlayerUi();
+
+// Klik w zapis: przewinięcie; przeciągnięcie po taktach (albo Shift+klik, dwuklik): pętla
+function scoreHit(e) {
+  const svg = $('tabView').querySelector('svg');
+  if (!svg || !scoreLayout) return null;
+  const r = svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  const inSys = scoreLayout.bars.filter(b => y >= b.top && y <= b.bottom);
+  if (!inSys.length) return null;
+  const b = inSys.find(b => x >= b.bx && x < b.bx + b.w) || (x < inSys[0].bx ? inSys[0] : inSys[inSys.length - 1]);
+  const sub = scoreLayout.sub, bpb = scoreLayout.beatsPerBar;
+  const slot = Math.round((x - b.bx - b.pad) / b.sw - 0.5);
+  const pos = Math.max(0, Math.min(bpb * sub - 1, slot)) / sub;
+  return { bar: b.bar, pos, x, y };
+}
+
+let scoreDrag = null;
+$('tabView').addEventListener('mousedown', e => {
+  if (e.button !== 0) return;
+  const h = scoreHit(e);
+  if (!h) return;
+  e.preventDefault();
+  if (e.shiftKey) {
+    const from = loop ? loop.a : Math.floor(timeToBeat(player.currentTime + 0.01) / tabDataView.beats_per_bar);
+    setLoop(from, h.bar);
+    return;
+  }
+  scoreDrag = { start: h, moved: false };
+});
+window.addEventListener('mousemove', e => {
+  if (!scoreDrag) return;
+  const h = scoreHit(e);
+  if (!h) return;
+  if (h.bar !== scoreDrag.start.bar || Math.hypot(h.x - scoreDrag.start.x, h.y - scoreDrag.start.y) > 8) scoreDrag.moved = true;
+  if (scoreDrag.moved) {
+    loop = { a: Math.min(scoreDrag.start.bar, h.bar), b: Math.max(scoreDrag.start.bar, h.bar), on: true };
+    updateLoopUi();
+  }
+});
+window.addEventListener('mouseup', () => {
+  if (!scoreDrag) return;
+  const { start, moved } = scoreDrag;
+  scoreDrag = null;
+  if (moved) { setLoop(loop.a, loop.b); return; }
+  const bpb = tabDataView.beats_per_bar;
+  if (loop?.on && (start.bar < loop.a || start.bar > loop.b)) { loop.on = false; updateLoopUi(); }  // skok poza pętlę ją wyłącza
+  seekTo(Math.max(0, beatToTime(start.bar * bpb + start.pos) - 0.02));
+});
+$('tabView').addEventListener('dblclick', e => {
+  const h = scoreHit(e);
+  if (h) setLoop(h.bar, h.bar);
+});
+
+// Spacja: odtwarzanie, ←/→: takt wstecz / dalej (poza polami formularza)
+const typingTarget = el => el && (el.isContentEditable || /^(SELECT|TEXTAREA)$/.test(el.tagName) ||
+  (el.tagName === 'INPUT' && !(el.type === 'checkbox' || el.id === 'seekBar')));
+const playerKeys = () => currentMode === 'bass' && $('tabOutput').classList.contains('show');
+document.addEventListener('keydown', e => {
+  if (!playerKeys() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (typingTarget(e.target)) return;
+  if (e.key === ' ') { e.preventDefault(); if (!e.repeat) playerToggle(); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); seekBars(1); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); seekBars(timeToBeat(player.currentTime) % tabDataView.beats_per_bar > 0.5 ? 0 : -1); }
+  else if (e.key === 'Escape' && loop) { loop = null; updateLoopUi(); }
+});
+// spacja nie „klika” przy okazji przycisku, który ma fokus
+document.addEventListener('keyup', e => { if (e.key === ' ' && playerKeys() && e.target.tagName === 'BUTTON') e.preventDefault(); });
+
+// ─── Skróty i powiększenie (jak w aplikacjach) ───
+let uiZoom = 1;
+function setZoom(z) {
+  uiZoom = Math.round(Math.min(1.6, Math.max(0.8, z)) * 10) / 10;
+  document.documentElement.style.fontSize = (13 * uiZoom) + 'px';
+  try { localStorage.setItem('basslift_zoom', String(uiZoom)); } catch {}
+  renderTabView();
+}
+try {
+  const z = parseFloat(localStorage.getItem('basslift_zoom'));
+  if (z) setZoom(z);
+} catch {}
+
+document.addEventListener('keydown', e => {
+  if (!(IS_MAC ? e.metaKey : e.ctrlKey)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'o') { e.preventDefault(); fileInput.click(); }
+  else if (k === 'enter') { e.preventDefault(); if (!$('runBtn').disabled) $('runBtn').click(); }
+  else if (k === '=' || k === '+') { e.preventDefault(); setZoom(uiZoom + 0.1); }
+  else if (k === '-') { e.preventDefault(); setZoom(uiZoom - 0.1); }
+  else if (k === '0') { e.preventDefault(); setZoom(1); }
+});
 
 // ─── Metronome ───
 let metroAudioCtx = null;
