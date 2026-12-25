@@ -6,7 +6,7 @@
 
 Local audio tool that does two things:
 
-1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and shows it as 4-string bass tab and/or standard notation in bass clef, with a practice player (backing track without bass, loop, slow-down). Optional MIDI, MusicXML, isolated bass and backing WAV.
+1. **Bass → Tablature** — extracts the bass line from a song, transcribes it to notes, and shows it as bass tab (4 or 5 strings) and/or standard notation in bass clef, with a practice player (backing track without bass, loop, slow-down). Optional MIDI, MusicXML, isolated bass and backing WAV.
 2. **Vocals + Instrumental split** — separates a song into two stems (vocals/drums/bass/other + the rest) and lets you download both as WAV.
 3. **Metronome** — built-in play-along metronome with tap tempo, auto-filled BPM from extraction.
 
@@ -32,7 +32,7 @@ On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windo
 6. **Tab:** string/fret chosen for the whole phrase at once (minimal hand movement), for 4- or 5-string tunings; drop tunings and B-E-A-D get correct octaves. Notes that can't be played in the chosen tuning stay in the notation and the player and are marked `?` in the tab. MIDI export carries a tempo map; MusicXML has ties across bar lines, dotted/triplet values, the estimated key and bass-clef octave transposition.
 7. **Notation:** key estimated from a duration-weighted pitch-class histogram (Krumhansl–Kessler profiles); notes spelled in that key (sharps in sharp keys and for the minor leading tone, flats otherwise).
 
-Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`), `eval/` (accuracy measurement), `tests/`.
+Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcribe`, `notation`, `jobs`, `library`), `eval/` (accuracy measurement), `tests/`.
 
 ## Accuracy
 
@@ -42,6 +42,7 @@ Measured with `eval/evaluate.py` (mir_eval note F1: onset within ±50 ms and cor
 |---|---|---|
 | Synthetic set (5 songs: offset start, 3/4, accelerando, detuned, funk 16ths), clean bass | 0.57 | **0.88** |
 | [BabySlakh](https://zenodo.org/records/4603870) (19 songs, 60 s each), full pipeline | 0.41 | **0.71** |
+| [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (17 lines played on a real bass), bass only | — | **0.76** |
 | Meter correct on BabySlakh | 79 % | **100 %** |
 | Tempo error on BabySlakh | 30 % | **2.5 %** |
 
@@ -62,8 +63,13 @@ To reproduce:
 ```bash
 .venv/bin/pip install -r eval/requirements.txt
 .venv/bin/python eval/make_synthetic.py
-.venv/bin/python eval/evaluate.py --dataset synthetic   # BabySlakh: download into eval/data/babyslakh_16k
+.venv/bin/python eval/evaluate.py --dataset synthetic
+# download into eval/data/babyslakh_16k and eval/data/idmt_bass_single, then:
+.venv/bin/python eval/evaluate.py --dataset babyslakh --demucs-model bs_roformer_sw
+.venv/bin/python eval/diagnose.py --dataset idmt         # what causes the errors
 ```
+
+Known weak spots from that diagnosis: bar lines are off by a beat or more in 6 of the 19 BabySlakh songs, *Auto* misses triplet feel (choose 1/8T by hand), and slap pops are often not detected.
 
 Unit tests: `.venv/bin/python -m pytest tests`.
 
@@ -127,7 +133,7 @@ A self-contained app with a native window: after building it you need no Python,
 scripts/build_macos_app.sh
 ```
 
-About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.4.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
+About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.5.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
 
 - Models are downloaded on first use (~900 MB) into the same caches the launcher uses (`~/.cache/…`), so both share them.
 - Saving tab/MIDI/MusicXML/WAV opens a native "Save as" dialog; copy goes to the system clipboard.
@@ -221,6 +227,8 @@ GET  /health                          → version info
 ```
 
 Jobs and their files are kept for 30 minutes after last use; separation and analysis of extract jobs also go to the library, so the same recording is never separated twice. One heavy job runs at a time (others wait as `queued`), which keeps memory use bounded. See `server.py` and `basslift/jobs.py` for parameters.
+
+Any web page may call the API (CORS is open), except `/api/library*`: it holds your songs, so it answers only pages served from this computer and programs without a browser.
 
 ## Limitations
 

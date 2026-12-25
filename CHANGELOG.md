@@ -12,9 +12,13 @@ Ideas under consideration (no commitments):
 - Triplet quantization improvements for swing/jazz feel
 - Web UI hosted version (no local backend needed)
 
+## [0.5.0] - 2026-12-25
+
+Practice player with a backing track, loop and slow-down, standard notation in bass clef, tuning presets with 5-string support, and a song library that reopens songs instantly — in a desktop-style window with the tab drawn like a score.
+
 ### Added
 
-- **Song library** in the sidebar: every extracted song is kept on disk (original, bass and backing as FLAC, analysis) under `~/Library/Application Support/BassLift/library`. Clicking a song reopens it in ~0.1 s, without separation or pitch tracking, with the settings last used for it (tuning, threshold, grid, engine). Uploading the same recording again (matched by SHA-256, any file name) is just as fast. Size limit 1–50 GB (default 3 GB) with least-recently-opened eviction; remove a song with ✕ (two clicks); search field from 7 songs up. API: `GET /api/library`, `POST /api/library/{id}/open`, `GET /api/library/{id}/original`, `DELETE /api/library/{id}`, `POST /api/library/limit`
+- **Song library** in the sidebar: every extracted song is kept on disk (original, bass and backing as FLAC, analysis) under `~/Library/Application Support/BassLift/library`. Clicking a song reopens it in ~0.1 s, without separation or pitch tracking, with the settings last used for it (tuning, threshold, grid, engine). Uploading the same recording again (matched by SHA-256, any file name) is just as fast. Size limit 1–50 GB (default 3 GB) with least-recently-opened eviction; remove a song with ✕ (two clicks); search field from 7 songs up. API: `GET /api/library`, `POST /api/library/{id}/open`, `GET /api/library/{id}/original`, `DELETE /api/library/{id}`, `POST /api/library/limit` — answered only for this computer (other websites get HTTP 403), the rest of the API stays open
 - **Tuning presets** in a drop-down: Standard, Drop D, ½ step down, whole step down, Drop C, low B (B E A D), tenor (A D G C), 5-string (B E A D G), 5-string high C; *Custom* lets you type each string (D, Eb, F#; H and es/is accepted). The choice is remembered; changing it re-computes the tab in a fraction of a second
 - **5-string bass**: tab, ASCII tab and fingering for 5 strings (`tuning=B,E,A,D,G`)
 - Notes that can't be played in the chosen tuning are kept (notation, player) and marked with a red `?` in the tab; the result bar counts them and suggests a tuning that fits, switching on click
@@ -23,6 +27,7 @@ Ideas under consideration (no commitments):
 - **Standard notation in bass clef**: switch between TAB, notation, and notation + TAB in one system. The key is estimated from the notes (Krumhansl–Kessler profiles) and shown as a key signature; notes are spelled in that key, accidentals last until the bar line, ledger lines, ties across bar lines and system breaks, beams, flags, dots, triplets and rests are drawn. Written an octave above sounding, as usual for bass. The view is remembered
 - Backing track without bass is saved with every extraction (download from the *Save* menu); job results include `audio.bass` / `audio.backing` paths for the player and `tab_data` has `key`, per-note `pitch`, `start`/`end`, `staff`, `pieces`, `tail`, and `beat_times`
 - Detected key shown next to BPM and meter
+- `eval/diagnose.py`: assigns every missed or extra note to a cause and reports how much note F1 fixing it would give; `eval/evaluate.py` also measures the written rhythm (place in the bar, bar-line shift, note length) and supports IDMT-SMT-Bass-Single-Track, 17 lines played on a real bass
 
 ### Changed
 
@@ -156,7 +161,8 @@ Major update: neural transcription engine (CREPE) alongside librosa pyin, one-cl
 - **Audio kept playing after tab switch / new extraction** — players were hidden via class removal but the underlying `<audio>` was never paused. Introduced `stopAllAudio()` and called it from: Run button handler, `applyMode()` (tab switch), and `fileRemove` handler
 - **Two players could play simultaneously** — added `play` listeners on every `<audio>` that pause all others on start, so a new player always stops the previous one
 
-[Unreleased]: https://github.com/winisza/BassLift/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/winisza/BassLift/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/winisza/BassLift/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/winisza/BassLift/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/winisza/BassLift/compare/v0.2.0...v0.3.0
 
