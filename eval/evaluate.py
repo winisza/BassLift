@@ -8,6 +8,9 @@
 Zestawy (eval/data/):
   synthetic/    — eval/make_synthetic.py (nuty, beaty, pierwsze miary, odstrojenie)
   babyslakh_16k/ — 20 utworów Slakh2100 z MIDI: https://zenodo.org/records/4603870
+  idmt_bass_single/ — 17 linii nagranych na prawdziwym basie (sam bas, bez miksu), z struną,
+                   progiem i techniką gry: https://zenodo.org/records/7544099 (CC BY-NC-ND 4.0;
+                   rozpakuj zip do tego katalogu)
 
 Metryki (mir_eval): F1 nut (onset ±50 ms, wysokość ±50 centów) przed i po
 kwantyzacji, F-measure beatów i pierwszych miar (±70 ms), metrum, błąd tempa.
@@ -85,7 +88,38 @@ def load_babyslakh():
         }
 
 
-DATASETS = {"synthetic": load_synthetic, "babyslakh": load_babyslakh}
+def load_idmt():
+    """IDMT-SMT-Bass-Single-Track: sam bas, więc mierzy transkrypcję i palcowanie, nie separację.
+    Martwe nuty (DN) nie mają wysokości — aplikacja ich nie zapisuje, więc nie liczą się do F1."""
+    import xml.etree.ElementTree as ET
+    root = DATA / "idmt_bass_single"
+    for f in sorted((root / "annotation").glob("*.xml")):
+        r = ET.parse(f).getroot()
+        notes = []
+        for e in r.findall("transcription/event"):
+            if e.findtext("expressionStyle") == "DN":
+                continue
+            notes.append({"start": float(e.findtext("onsetSec")), "end": float(e.findtext("offsetSec")),
+                          "pitch": int(e.findtext("pitch")),
+                          "string": int(e.findtext("stringNumber")) - 1,  # 1 = E -> 0 jak w aplikacji
+                          "fret": int(e.findtext("fretNumber")),
+                          "style": e.findtext("expressionStyle"), "pluck": e.findtext("excitationStyle")})
+        rows = [line.split(",") for line in (root / "misc" / "beats_csv" / f"{f.stem}_beats.csv").read_text().split()]
+        beats = [float(t) for t, _ in rows]
+        counts = [int(lab.split(".")[1]) for _, lab in rows]
+        audio = root / "audio" / f"{f.stem}.wav"
+        yield "idmt", f.stem, audio, {
+            "notes": sorted(notes, key=lambda n: n["start"]),
+            "beats": beats,
+            "downbeats": [t for t, c in zip(beats, counts) if c == 1],
+            "time_sig": max(counts),
+            "bpm": float(np.median(60 / np.diff(beats))),
+            "oracle_bass": [audio],
+            "tuning_midi": [int(x) for x in r.findtext("globalParameter/instrumentTuning").split(",")],
+        }
+
+
+DATASETS = {"synthetic": load_synthetic, "babyslakh": load_babyslakh, "idmt": load_idmt}
 
 
 # ────────────────────────────────────────────────
@@ -169,10 +203,78 @@ def beat_scores(truth, grid):
             mir_eval.beat.f_measure(ref_db, est_db) if len(ref_db) > 1 else float("nan"))
 
 
-def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop, fresh, baseline,
-                   model="htdemucs"):
-    mode = separation_mode or ("oracle" if dataset == "synthetic" else "demucs")
-    crop = crop if dataset != "synthetic" else None  # syntetyka jest krótka
+# ────────────────────────────────────────────────
+# Zapis: pozycja w takcie, długość, przesunięcie kresek taktowych
+# ────────────────────────────────────────────────
+def gt_bar_positions(truth, times):
+    """Czasy -> (pozycja w beatach GT, pozycja w takcie GT) według beatów i pierwszych miar GT."""
+    from basslift.rhythm import _interp
+    beats = np.asarray(truth["beats"], float)
+    idx = np.arange(len(beats), dtype=float)
+    pos = np.asarray(_interp(np.asarray(times, float), beats, idx), float)
+    db = np.unique(np.round(_interp(np.asarray(truth["downbeats"], float), beats, idx)).astype(int))
+    bpb = truth["time_sig"]
+    k = np.searchsorted(db, pos + 1e-6, side="right") - 1
+    in_bar = np.where(k >= 0, pos - db[np.maximum(k, 0)], np.mod(pos - (db[0] if len(db) else 0), bpb))
+    return pos, in_bar
+
+
+def snap_written(x):
+    """Pozycja/długość GT w beatach -> najbliższa szesnastka albo triola szesnastkowa."""
+    x = np.asarray(x, float)
+    q16, q6 = np.round(x * 4) / 4, np.round(x * 6) / 6
+    return np.where(np.abs(x - q16) <= np.abs(x - q6) + 1e-9, q16, q6)
+
+
+def match_pairs(ref, est, onset_tol=0.05):
+    """Pary (i_ref, i_est) dopasowane jak w F1 nut (onset ±50 ms, wysokość ±50 centów)."""
+    if not ref or not est:
+        return []
+    to_iv = lambda ns: np.array([[n["start"], max(n["end"], n["start"] + 1e-3)] for n in ns])
+    to_hz = lambda ns: np.array([440 * 2 ** ((n["pitch"] - 69) / 12) for n in ns])
+    return mir_eval.transcription.match_notes(to_iv(ref), to_hz(ref), to_iv(est), to_hz(est),
+                                              onset_tolerance=onset_tol, offset_ratio=None)
+
+
+def notation_scores(truth, result):
+    """Dla nut trafionych w czasie: czy zapis (miejsce w takcie, długość) zgadza się z GT.
+    pos_ok — miejsce w takcie jak w GT; pos_ok_shift — po przesunięciu kresek o najlepszą
+    stałą liczbę beatów (czyli błędy, których nie naprawi przesunięcie taktu);
+    bar_shift — to przesunięcie w beatach (0 = kreski taktowe na miejscu)."""
+    ref, est = truth["notes"], result.notes
+    pairs = match_pairs(ref, est)
+    out = {"pos_ok": float("nan"), "pos_ok_shift": float("nan"), "dur_ok": float("nan"), "bar_shift": float("nan")}
+    if len(pairs) < 4 or not truth.get("beats"):
+        return out
+    ri = np.array([i for i, _ in pairs]); ei = np.array([j for _, j in pairs])
+    ref_s = np.array([n["start"] for n in ref])
+    # monofonia jak w aplikacji: nuta GT kończy się najpóźniej przy następnej
+    ref_e = np.array([min(n["end"], ref_s[k + 1] if k + 1 < len(ref) else n["end"]) for k, n in enumerate(ref)])
+    pos_s, in_bar = gt_bar_positions(truth, ref_s[ri])
+    pos_e, _ = gt_bar_positions(truth, ref_e[ri])
+    gt_in_bar = snap_written(in_bar)
+    gt_len = np.maximum(snap_written(pos_e - pos_s), 0.25)
+    bpb_est, bpb_gt = result.grid.beats_per_bar, truth["time_sig"]
+    est_in_bar = np.mod([est[j]["beat"] for j in ei], bpb_est)
+    est_len = np.array([est[j]["beats"] for j in ei])
+    same = lambda a, b: np.abs(a - b) < 0.02
+    out["dur_ok"] = float(np.mean(np.abs(est_len - gt_len) < 0.13))
+    if bpb_est != bpb_gt:  # inne metrum: miejsce w takcie nie ma wspólnej miary
+        out["pos_ok"] = out["pos_ok_shift"] = 0.0
+        return out
+    out["pos_ok"] = float(np.mean(same(est_in_bar, np.mod(gt_in_bar, bpb_gt))))
+    shifts = np.arange(0, bpb_gt * 4) / 4  # co szesnastkę
+    hits = [np.mean(same(est_in_bar, np.mod(gt_in_bar + k, bpb_gt))) for k in shifts]
+    best = int(np.argmax(hits))
+    out["pos_ok_shift"] = float(hits[best])
+    out["bar_shift"] = float(shifts[best]) if hits[best] > out["pos_ok"] + 1e-9 else 0.0
+    return out
+
+
+def run_track(dataset, name, mix_path, truth, engine, separation_mode, crop, fresh, model="htdemucs"):
+    """Separacja + analiza (z cache) + transkrypcja. Zwraca kontekst do metryk i diagnozy."""
+    mode = separation_mode or ("demucs" if dataset == "babyslakh" else "oracle")
+    crop = crop if dataset == "babyslakh" else None  # syntetyka i IDMT są krótkie
     tag = (mode if mode == "oracle" or model == "htdemucs" else model) + (f"_{crop[0]:g}-{crop[1]:g}s" if crop else "")
     d = CACHE / dataset / name / tag
     d.mkdir(parents=True, exist_ok=True)
@@ -186,7 +288,17 @@ def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop
     fb = "_fallback" if (d / "fallback").exists() else ""  # inne źródło -> inny cache wysokości
     track = cached(d / f"pitch_{engine}{fb}.pkl", fresh,
                    lambda: (tr.track_pitch_pyin if engine == "pyin" else tr.track_pitch_crepe)(tr.to_mono(bass), sr, 40))
-    result = tr.finish(tr.analyze(bass, sr, engine=engine, grid=grid, track=track))
+    analysis = tr.analyze(bass, sr, engine=engine, grid=grid, track=track)
+    result = tr.finish(analysis)
+    return {"dataset": dataset, "name": name, "truth": truth, "result": result, "analysis": analysis,
+            "bass_p": bass_p, "fallback": bool(fb), "sec": round(time.time() - t0, 1), "mode": mode}
+
+
+def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop, fresh, baseline,
+                   model="htdemucs"):
+    ctx = run_track(dataset, name, mix_path, truth, engine, separation_mode, crop, fresh, model)
+    truth, result, bass_p, fb = ctx["truth"], ctx["result"], ctx["bass_p"], ctx["fallback"]
+    t0 = time.time() - ctx["sec"]
     ref = truth["notes"]
     row = {
         "dataset": dataset, "track": name, "ref_notes": len(ref), "notes": len(result.notes),
@@ -199,8 +311,11 @@ def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop
         "tuning": result.tuning_cents, "tuning_true": truth.get("tuning_cents"),
         "fallback": int(bool(fb)),
     }
-    row["beat_F"], row["downbeat_F"] = beat_scores(truth, result.grid)
-    row["bpm_err_%"] = 100 * abs(row["bpm"] - row["bpm_true"]) / row["bpm_true"]
+    if truth.get("beats"):
+        row["beat_F"], row["downbeat_F"] = beat_scores(truth, result.grid)
+        row.update(notation_scores(truth, result))
+    if row["bpm_true"]:
+        row["bpm_err_%"] = 100 * abs(row["bpm"] - row["bpm_true"]) / row["bpm_true"]
     if baseline:
         fn = baseline.transcribe_bass_crepe if engine == "crepe" else baseline.transcribe_bass
         notes, bpm, _, ts = fn(bass_p, 40, "16")
@@ -212,7 +327,8 @@ def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop
 
 
 COLUMNS = ["notes", "F_raw", "F_final", "P_final", "R_final", "beat_F", "downbeat_F",
-           "meter_ok", "bpm_err_%", "base_F_final", "base_bpm_err_%", "base_meter_ok"]
+           "meter_ok", "bpm_err_%", "pos_ok", "pos_ok_shift", "bar_shift", "dur_ok",
+           "base_F_final", "base_bpm_err_%", "base_meter_ok"]
 
 
 def print_table(rows):
