@@ -6,12 +6,13 @@ Tryb deweloperski: uvicorn server:app --reload --port 8000
 Warstwa HTTP. Separacja, transkrypcja i zapis nut są w pakiecie basslift/.
 """
 
-import logging, shutil, time, tempfile, threading
+import ipaddress, logging, shutil, time, tempfile, threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException
+from fastapi import Depends, FastAPI, UploadFile, File, Form, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -236,13 +237,36 @@ AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".flac": "audio/flac",
                ".m4a": "audio/mp4", ".aac": "audio/aac"}
 
 
-@app.get("/api/library")
+def _is_ip(host: Optional[str]) -> bool:
+    try:
+        return bool(ipaddress.ip_address(host or ""))
+    except ValueError:
+        return False
+
+
+def local_only(request: Request):
+    """CORS jest otwarty dla własnych narzędzi, ale biblioteka to trwałe dane użytkownika: bez tej
+    kontroli każda strona otwarta w przeglądarce mogłaby ją przeczytać i skasować. Origin musi być
+    lokalny (brak nagłówka = ta sama strona albo program spoza przeglądarki), a Host nie może być
+    obcą domeną wskazującą na 127.0.0.1 (DNS rebinding)."""
+    host, origin = request.url.hostname, request.headers.get("origin")
+    ok = host == "localhost" or _is_ip(host)
+    if origin is not None:
+        ok = ok and urlsplit(origin).hostname in {"localhost", "127.0.0.1", "::1", host}
+    if not ok:
+        raise HTTPException(403, "Biblioteka jest dostępna tylko z BassLift na tym komputerze")
+
+
+LOCAL_ONLY = [Depends(local_only)]
+
+
+@app.get("/api/library", dependencies=LOCAL_ONLY)
 def library_list():
     entries = library.entries()
     return {"entries": entries, "used": sum(e["size"] for e in entries), "limit": library.limit_bytes()}
 
 
-@app.post("/api/library/limit")
+@app.post("/api/library/limit", dependencies=LOCAL_ONLY)
 def library_limit(limit_gb: float = Form(...)):
     if not 0.5 <= limit_gb <= 1000:
         raise HTTPException(400, "Limit biblioteki: od 0,5 do 1000 GB")
@@ -250,7 +274,7 @@ def library_limit(limit_gb: float = Form(...)):
     return library_list()
 
 
-@app.post("/api/library/{entry_id}/open")
+@app.post("/api/library/{entry_id}/open", dependencies=LOCAL_ONLY)
 def library_open(
     entry_id: str,
     note_threshold: int = Form(40),
@@ -269,7 +293,7 @@ def library_open(
         raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
 
 
-@app.get("/api/library/{entry_id}/original")
+@app.get("/api/library/{entry_id}/original", dependencies=LOCAL_ONLY)
 def library_original(entry_id: str):
     try:
         path = library.original(entry_id)
@@ -280,7 +304,7 @@ def library_original(entry_id: str):
     return FileResponse(path, media_type=AUDIO_TYPES.get(path.suffix, "application/octet-stream"))
 
 
-@app.delete("/api/library/{entry_id}")
+@app.delete("/api/library/{entry_id}", dependencies=LOCAL_ONLY)
 def library_delete(entry_id: str):
     try:
         deleted = library.delete(entry_id)

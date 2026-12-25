@@ -56,7 +56,7 @@ def file_id(path: Path) -> str:
 
 def _write_json(path: Path, data: Dict):
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1))
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")  # Windows: domyślnie strona kodowa
     os.replace(tmp, path)
 
 
@@ -88,7 +88,7 @@ class Library:
     # ── odczyt ───────────────────────────────────
     def meta(self, entry_id: str) -> Optional[Dict]:
         try:
-            return json.loads((self._dir(entry_id) / "meta.json").read_text())
+            return json.loads((self._dir(entry_id) / "meta.json").read_text(encoding="utf-8"))
         except (KeyError, OSError, ValueError):
             return None
 
@@ -138,29 +138,39 @@ class Library:
               backing: np.ndarray, source: Optional[np.ndarray], analyses: Dict, fallback: bool):
         """Zapisuje nagranie, stemy i analizy (source tylko, gdy transkrypcja szła z innego
         sygnału niż bas). Potem przycina bibliotekę do limitu."""
-        from .separation import save_wav
         with self._lock:
             entry = self._dir(entry_id)
-            entry.mkdir(parents=True, exist_ok=True)
-            original = entry / f"original{src.suffix.lower()}"
-            if not original.exists():
-                shutil.copyfile(src, original)
-            md = self._model_dir(entry, model)
-            tmp = md.with_name(md.name + ".tmp")
-            shutil.rmtree(tmp, ignore_errors=True)
-            tmp.mkdir()
-            save_wav(tmp / "bass.flac", bass, sr)
-            save_wav(tmp / "backing.flac", backing, sr)
-            if source is not None:
-                save_wav(tmp / "source.flac", source, sr)
-            self._write_analyses(tmp, analyses, fallback)
-            shutil.rmtree(md, ignore_errors=True)
-            os.replace(tmp, md)
-            now = time.time()
-            meta = self.meta(entry_id) or {"id": entry_id, "added": now}
-            meta.update(name=name or meta.get("name") or "audio", suffix=original.suffix, opened=now)
-            _write_json(entry / "meta.json", meta)
+            try:
+                self._store(entry, entry_id, name, src, model, sr, bass, backing, source, analyses, fallback)
+            except Exception:  # np. pełny dysk: niepełny wpis nie byłby widoczny ani liczony do limitu
+                if not (entry / "meta.json").exists():
+                    shutil.rmtree(entry, ignore_errors=True)
+                raise
             self._evict(keep=entry_id)
+
+    def _store(self, entry: Path, entry_id: str, name: str, src: Path, model: str, sr: int,
+               bass: np.ndarray, backing: np.ndarray, source: Optional[np.ndarray], analyses: Dict,
+               fallback: bool):
+        from .separation import save_wav
+        entry.mkdir(parents=True, exist_ok=True)
+        original = entry / f"original{src.suffix.lower()}"
+        if not original.exists():
+            shutil.copyfile(src, original)
+        md = self._model_dir(entry, model)
+        tmp = md.with_name(md.name + ".tmp")
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        save_wav(tmp / "bass.flac", bass, sr)
+        save_wav(tmp / "backing.flac", backing, sr)
+        if source is not None:
+            save_wav(tmp / "source.flac", source, sr)
+        self._write_analyses(tmp, analyses, fallback)
+        shutil.rmtree(md, ignore_errors=True)
+        os.replace(tmp, md)
+        now = time.time()
+        meta = self.meta(entry_id) or {"id": entry_id, "added": now}
+        meta.update(name=name or meta.get("name") or "audio", suffix=original.suffix, opened=now)
+        _write_json(entry / "meta.json", meta)
 
     def add_analysis(self, entry_id: str, model: str, engine: str, analysis):
         with self._lock:
@@ -197,7 +207,7 @@ class Library:
     # ── limit miejsca ────────────────────────────
     def limit_bytes(self) -> int:
         try:
-            gb = float(json.loads((self.root / "settings.json").read_text())["limit_gb"])
+            gb = float(json.loads((self.root / "settings.json").read_text(encoding="utf-8"))["limit_gb"])
         except (OSError, ValueError, KeyError, TypeError):
             gb = DEFAULT_LIMIT_GB
         return int(gb * 1024 ** 3)

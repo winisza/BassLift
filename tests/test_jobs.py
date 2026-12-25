@@ -8,7 +8,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from basslift import jobs, rhythm, separation, transcribe as tr  # noqa: E402
+from basslift import jobs, library, rhythm, separation, transcribe as tr  # noqa: E402
 from basslift.library import Library  # noqa: E402
 from test_pipeline import make_grid, pitch_track  # noqa: E402
 
@@ -230,7 +230,7 @@ def test_library_api(tmp_path, fake_models, monkeypatch):
     lib = Library(tmp_path / "lib")
     monkeypatch.setattr(server, "library", lib)
     monkeypatch.setattr(server, "jobs_store", jobs.JobStore(tmp_path / "cache", library=lib))
-    client = TestClient(server.app)
+    client = TestClient(server.app, base_url="http://127.0.0.1:47831")
     r = client.post("/api/jobs", files={"file": ("My Song.wav", b"RIFFdata")},
                     data={"kind": "extract", "demucs_model": "htdemucs"})
     job_id = r.json()["job_id"]
@@ -249,3 +249,58 @@ def test_library_api(tmp_path, fake_models, monkeypatch):
     assert client.post(f"/api/library/{entry['id']}/open").status_code == 404
     assert client.get("/api/library/../../etc/original").status_code == 404
     assert client.post("/api/library/limit", data={"limit_gb": "0.1"}).status_code == 400
+
+
+def add_entry(lib, entry_id="a" * 24, name="Song.wav"):
+    d = lib.root / entry_id
+    d.mkdir(parents=True)
+    (d / "original.wav").write_bytes(b"RIFFdata")
+    library._write_json(d / "meta.json", {"id": entry_id, "name": name, "suffix": ".wav", "opened": 1})
+    return entry_id
+
+
+def test_library_is_closed_to_other_websites(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    import server
+    lib = Library(tmp_path / "lib")
+    monkeypatch.setattr(server, "library", lib)
+    entry = add_entry(lib)
+    client = TestClient(server.app, base_url="http://127.0.0.1:47831")
+    for origin in ("https://evil.example", "null", "http://localhost.evil.example"):
+        h = {"Origin": origin}
+        assert client.get("/api/library", headers=h).status_code == 403
+        assert client.get(f"/api/library/{entry}/original", headers=h).status_code == 403
+        assert client.post(f"/api/library/{entry}/open", headers=h).status_code == 403
+        assert client.post("/api/library/limit", data={"limit_gb": "0.5"}, headers=h).status_code == 403
+        assert client.delete(f"/api/library/{entry}", headers=h).status_code == 403
+    assert client.get("/api/library", headers={"Host": "evil.example:47831"}).status_code == 403
+    assert lib.meta(entry) and not (lib.root / "settings.json").exists()
+    # własny interfejs i lokalne narzędzia dalej działają, reszta API pozostaje otwarta
+    for origin in ("http://127.0.0.1:47831", "http://localhost:3000"):
+        assert client.get("/api/library", headers={"Origin": origin}).status_code == 200
+    assert client.get("/api/library", headers={"Host": "localhost:8000"}).status_code == 200
+    assert client.get("/health", headers={"Origin": "https://tool.example"}).status_code == 200
+    assert client.delete(f"/api/library/{entry}", headers={"Origin": "http://127.0.0.1:47831"}).status_code == 200
+
+
+def test_library_keeps_any_file_name(tmp_path, monkeypatch):
+    """Windows zapisuje tekst w stronie kodowej systemu, gdy nie podać kodowania."""
+    real = Path.write_text
+    monkeypatch.setattr(Path, "write_text",
+                        lambda self, data, encoding=None, **k: real(self, data, encoding=encoding or "cp1250", **k))
+    lib = Library(tmp_path / "lib")
+    assert lib.meta(add_entry(lib, name="東京 – żółć.mp3"))["name"] == "東京 – żółć.mp3"
+
+
+def test_interrupted_store_leaves_nothing_behind(tmp_path, monkeypatch):
+    lib = Library(tmp_path / "lib")
+    src = tmp_path / "song.wav"
+    src.write_bytes(b"RIFFdata")
+
+    def full_disk(*a):
+        raise OSError("No space left on device")
+    monkeypatch.setattr(separation, "save_wav", full_disk)
+    wav = np.zeros((2, 100), np.float32)
+    with pytest.raises(OSError):
+        lib.store("b" * 24, "song.wav", src, "htdemucs", SR, wav, wav, None, {}, False)
+    assert not (lib.root / ("b" * 24)).exists()
