@@ -821,7 +821,12 @@ let jobName = '';           // nagranie, nad którym trwa praca (ekran postępu)
 let retranscribeRunning = false;
 let composing = { bass: false, vocal: false };  // „Nowy utwór”: wybór pliku mimo gotowego wyniku
 let fileDone = { bass: null, vocal: null };     // plik, z którego w danym trybie jest już wynik
-let sentSettings = null, resultSettings = null; // ustawienia wysłane / te, z których powstał wynik
+let jobResult = false;                          // trwające zadanie pokazało już wynik
+// Pola stroju i zapisu są jedne, a należą do otwartego utworu albo do czekającego pliku (giveForm)
+let formFor = 'new';                            // 'result' | 'new'
+let resultSettings = null;                      // ustawienia otwartego utworu, także te właśnie przeliczane
+let draftSettings = null;                       // ustawienia czekającego pliku, gdy pola pokazują utwór
+let sentSettings = null;                        // ustawienia ostatnio wysłanego zadania
 let requestedModel = null;  // separacja wybrana przy ekstrakcji (biblioteka: bez porównania)
 let lastSplit = null;       // ostatni wynik „Wokal + Instrumental”
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -1291,10 +1296,11 @@ fileInput.addEventListener('change', e => {
 });
 
 function songName(name) { return (name || '').replace(/\.[^.]+$/, ''); }
-function pendingFile() { return selectedFile && fileDone[currentMode] !== selectedFile ? selectedFile : null; }
+function pendingFile(mode = currentMode) { return selectedFile && fileDone[mode] !== selectedFile ? selectedFile : null; }
 
 function setFile(f) {
   selectedFile = f;
+  draftSettings = null;
   fileDone = { bass: null, vocal: null };
   composing[currentMode] = true;
   toggleLibrary(false);
@@ -1308,6 +1314,7 @@ function setFile(f) {
 
 function clearFile() {
   selectedFile = null;
+  draftSettings = null;
   $('inputAudio').pause();
   if (inputObjectUrl) { URL.revokeObjectURL(inputObjectUrl); inputObjectUrl = null; }
   $('inputAudio').removeAttribute('src');
@@ -1326,7 +1333,7 @@ $('newBtn').addEventListener('click', () => {
 function backToResult() {
   composing[currentMode] = false;
   $('inputAudio').pause();
-  if (currentMode === 'bass') applySongSettings(resultSettings);  // zmiany z ekranu nowego utworu nie dotyczą tego wyniku
+  showError('');
   updateScreen();
 }
 document.querySelectorAll('.back-btn').forEach(b => b.addEventListener('click', backToResult));
@@ -1467,7 +1474,7 @@ function showJobProgress(job, alreadyDone = []) {
   while (alreadyDone.includes(step) && step !== 'tab') step = STEP_ORDER[STEP_ORDER.indexOf(step) + 1];
   const done = [...new Set([...alreadyDone, ...STEP_ORDER.slice(0, STEP_ORDER.indexOf(step))])];
   // librosa.pyin nie raportuje postępu — sam etap zamiast zamrożonego „0%”
-  const silent = job.stage === 'pitch' && $('transcriptionEngine').value === 'pyin';
+  const silent = job.stage === 'pitch' && sentSettings?.engine === 'pyin';
   const note = job.state === 'queued' ? t('step_queued')
     : job.stage === 'download' ? t('step_download')
     : job.stage === 'library' ? t('step_library')
@@ -1505,58 +1512,54 @@ async function pollJob(url, jobId, alreadyDone = []) {
 }
 
 // Ustawienia, które można zmienić po ekstrakcji bez ponownej separacji
-function settingsForm() {
+function formSettings() {
+  return { slider: $('noteThreshold').value, quantize: $('quantizeMode').value,
+           engine: $('transcriptionEngine').value, tuning: [...tuningNotes] };
+}
+
+function settingsForm(st) {
   const fd = new FormData();
-  fd.append('note_threshold', $('noteThreshold').value);
-  fd.append('tuning', tuningNotes.join(','));
+  fd.append('note_threshold', st.slider);
+  fd.append('tuning', st.tuning.join(','));
   fd.append('export_midi', 'yes');  // wszystkie formaty czekają w menu „Zapisz”
   fd.append('export_bass', 'yes');
-  fd.append('quantize', $('quantizeMode').value);
-  fd.append('transcription_engine', $('transcriptionEngine').value);
-  sentSettings = { slider: $('noteThreshold').value, quantize: $('quantizeMode').value,
-                   engine: $('transcriptionEngine').value, tuning: [...tuningNotes] };
+  fd.append('quantize', st.quantize);
+  fd.append('transcription_engine', st.engine);
+  sentSettings = st;
   return fd;
 }
 
 // Run
-// Zadanie z paskiem postępu: nowy wynik zastępuje tylko wynik bieżącego trybu
+// Zadanie z paskiem postępu: nowy wynik zastępuje tylko wynik bieżącego trybu,
+// a po błędzie poprzedni zostaje (w całości: nuty, odtwarzacz, pliki do zapisu)
 async function withJob(name, run) {
   showError('');
   stopAllAudio();
-  resultBox().classList.remove('show');
   jobRunning = true;
+  jobResult = false;
   jobMode = currentMode;
   jobName = songName(name);
-  composing[currentMode] = false;
   updateScreen();
   try {
     await run($('backendUrl').value.trim());
   } finally {
     jobRunning = false;
-    if (resultBox(jobMode).classList.contains('show')) composing[jobMode] = false;  // plik upuszczony w trakcie czeka pod „Nowy utwór”
+    if (jobResult) composing[jobMode] = false;  // plik upuszczony w trakcie czeka pod „Nowy utwór”
     jobMode = null;
     updateScreen();
   }
 }
 
 $('runBtn').addEventListener('click', () => withJob(selectedFile.name, async url => {
-  if (currentMode === 'vocal') {
-    await runVocalSplit(url);
-  } else {
-    tabData = null;
-    midiBlob = null;
-    musicxmlBlob = null;
-    await runBassExtract(url);
-  }
+  if (currentMode === 'vocal') await runVocalSplit(url);
+  else await runBassExtract(url);
 }));
 
 async function runBassExtract(url) {
-  const fd = settingsForm();
+  const st = formSettings(), model = $('demucsModel').value, fd = settingsForm(st);
   fd.append('file', selectedFile);
   fd.append('kind', 'extract');
-  fd.append('demucs_model', $('demucsModel').value);
-  requestedModel = $('demucsModel').value;
-  lastJobId = null;
+  fd.append('demucs_model', model);
   const file = selectedFile;
   // oryginał do odtwarzacza: ten plik, nawet jeśli potem wybierzesz inny
   const mixUrl = URL.createObjectURL(selectedFile);
@@ -1570,6 +1573,9 @@ async function runBassExtract(url) {
     lastJobId = data.job_id;
     resultFile.bass = file.name;
     fileDone.bass = file;
+    requestedModel = model;
+    jobResult = true;
+    openSettings(st);
     playerNewSong(data, mixUrl);
     showTab(data);
     loadLibrary();
@@ -1595,6 +1601,7 @@ async function runVocalSplit(url) {
     await finishProgress(['sep']);
     resultFile.vocal = file.name;
     fileDone.vocal = file;
+    jobResult = true;
     showSplit(data, url);
   } catch (e) {
     renderSteps(null, [], 'sep');
@@ -1609,6 +1616,7 @@ let retranscribePending = false;
 
 function scheduleRetranscribe() {
   if (!lastJobId || currentMode !== 'bass' || screenNow() !== 'result') return;  // na ekranie nowego utworu to jego ustawienia
+  resultSettings = formSettings();  // od razu: zanim zadanie ruszy, pola mogą należeć do nowego pliku
   clearTimeout(retranscribeTimer);
   retranscribeTimer = setTimeout(runRetranscribe, 150);
 }
@@ -1621,7 +1629,7 @@ async function runRetranscribe() {
   $('recalc').classList.add('show');
   checkRunnable();
   try {
-    const res = await fetch(url + '/api/jobs/' + lastJobId + '/retranscribe', { method: 'POST', body: settingsForm() });
+    const res = await fetch(url + '/api/jobs/' + lastJobId + '/retranscribe', { method: 'POST', body: settingsForm(resultSettings) });
     const { job_id } = await apiJson(res);
     const data = await pollJob(url, job_id, ['sep']);
     await finishProgress(['sep', 'midi', 'tab'], 0);
@@ -1792,19 +1800,41 @@ async function deleteFromLibrary(entry, btn) {
   loadLibrary();
 }
 
-// Ustawienia, przy których utwór był ostatnio oglądany, wracają do panelu
+// Zapisane ustawienia uzupełnione bieżącymi tam, gdzie czegoś brakuje albo wartość jest nieznana
+function fullSettings(st) {
+  const out = formSettings(), has = (id, v) => [...$(id).options].some(o => o.value === v);
+  if (st?.slider != null) out.slider = st.slider;
+  if (has('quantizeMode', st?.quantize)) out.quantize = st.quantize;
+  if (has('transcriptionEngine', st?.engine)) out.engine = st.engine;
+  const notes = (st?.tuning || []).map(normNote);
+  if ((notes.length === 4 || notes.length === 5) && notes.every(Boolean)) out.tuning = notes;
+  return out;
+}
+
 function applySongSettings(st) {
   if (!st) return;
-  if (st.slider != null) { $('noteThreshold').value = st.slider; $('thresholdVal').textContent = st.slider; fillSlider($('noteThreshold')); }
-  if (st.quantize) $('quantizeMode').value = st.quantize;
-  if (st.engine && [...$('transcriptionEngine').options].some(o => o.value === st.engine)) $('transcriptionEngine').value = st.engine;
-  const notes = (st.tuning || []).map(normNote);
-  if ((notes.length === 4 || notes.length === 5) && notes.every(Boolean)) {
-    tuningNotes = notes;
-    try { localStorage.setItem('basslift_tuning', notes.join(',')); } catch {}
-    renderTuning();
-  }
+  $('noteThreshold').value = st.slider;
+  $('thresholdVal').textContent = st.slider;
+  fillSlider($('noteThreshold'));
+  $('quantizeMode').value = st.quantize;
+  $('transcriptionEngine').value = st.engine;
+  tuningNotes = [...st.tuning];
+  try { localStorage.setItem('basslift_tuning', tuningNotes.join(',')); } catch {}
+  renderTuning();
   renderSetupSummary();
+}
+
+// Pola przechodzą między otwartym utworem a czekającym plikiem; każde ma własne ustawienia
+function giveForm(to) {
+  if (formFor === to) return;
+  if (to === 'result') draftSettings = pendingFile('bass') ? formSettings() : null;
+  formFor = to;
+  applySongSettings(to === 'result' ? resultSettings : draftSettings);
+}
+function openSettings(st) {  // nowy wynik basu
+  resultSettings = st;
+  if (formFor === 'result') applySongSettings(st);
+  else giveForm('result');
 }
 
 // Biblioteka na telefonie i tablecie jest wysuwana
@@ -1823,21 +1853,20 @@ function openFromLibrary(entry) {
     return Promise.resolve();
   }
   clearTimeout(retranscribeTimer);
-  requestedModel = null;
-  applySongSettings(entry.settings);
+  const st = fullSettings(entry.settings);
   return withJob(entry.name, async url => {
-    tabData = null;
-    midiBlob = null;
-    musicxmlBlob = null;
     renderSteps('sep', [], null, t('step_library'));
     setProgress(2);
     try {
-      const res = await fetch(url + '/api/library/' + entry.id + '/open', { method: 'POST', body: settingsForm() });
+      const res = await fetch(url + '/api/library/' + entry.id + '/open', { method: 'POST', body: settingsForm(st) });
       const { job_id } = await apiJson(res);
       const data = await pollJob(url, job_id);
       await finishProgress(['sep', 'midi', 'tab'], 0);
       lastJobId = data.job_id;
       resultFile.bass = data.name || entry.name;
+      requestedModel = null;
+      jobResult = true;
+      openSettings(st);
       playerNewSong(data, data.audio?.mix ? url + data.audio.mix : null);
       showTab(data);
     } catch (e) {
@@ -1920,7 +1949,6 @@ function showError(msg) {
 
 function showTab(data) {
   lastTabResult = data;
-  resultSettings = sentSettings;
   renderTabMeta();
 
   // Render tab
@@ -2130,7 +2158,7 @@ window.addEventListener('drop', e => {
 function resultBox(mode = currentMode) { return $(mode === 'bass' ? 'tabOutput' : 'splitOutput'); }
 
 function screenNow() {
-  if (jobRunning && jobMode === currentMode) return resultBox().classList.contains('show') ? 'result' : 'work';
+  if (jobRunning && jobMode === currentMode) return jobResult ? 'result' : 'work';
   if (resultBox().classList.contains('show') && !composing[currentMode]) return 'result';
   return pendingFile() ? 'file' : 'start';
 }
@@ -2138,6 +2166,7 @@ function screenNow() {
 function updateScreen() {
   const now = screenNow(), before = $('content').dataset.screen, hasResult = resultBox().classList.contains('show');
   $('content').dataset.screen = now;
+  if (currentMode === 'bass' && now !== 'work') giveForm(now === 'result' ? 'result' : 'new');
   $('app').classList.toggle('has-score', now === 'result' && currentMode === 'bass');
   document.querySelectorAll('.back-btn').forEach(b => { b.hidden = !hasResult; });
   // te same pola stroju i zapisu: na ekranie pliku albo w panelu przy utworze

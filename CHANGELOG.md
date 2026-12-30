@@ -28,6 +28,7 @@ Ideas under consideration (no commitments):
 - Opening a library song made with another separation model no longer claims that BS-RoFormer is unavailable
 - The empty *Vocals + Instrumental* screen no longer promises a tab and MIDI
 - Dropping a file while a job was running could enable the run button
+- A failed job no longer takes away the previous result
 
 ## [0.5.0] - 2026-12-25
 
