@@ -12,6 +12,23 @@ Ideas under consideration (no commitments):
 - Triplet quantization improvements for swing/jazz feel
 - Web UI hosted version (no local backend needed)
 
+### Changed
+
+- **Interface reorganised around the song.** The sidebar is only the library and *New song*; choosing a file, progress and the result are separate screens in the main area, and starting a new song keeps the current result (*Back to the result*)
+- Tuning, rhythm grid, note detection and pitch tracking moved to a *Tuning and notation* panel next to the score, with the tuning drawn as strings in tab order. The separation model is chosen only for a new file, where it has an effect
+- One bottom bar: player plus a metronome menu, which also holds the click that follows the song
+- *Save* lists every format (MIDI and isolated bass no longer have to be ticked before extraction) and copying the tab
+- Song title with one line of details instead of a row of pills; warnings only when there is something to warn about
+- Theme, language and library limit moved to the *…* menu; the server status shows only when the connection is lost
+- Readable secondary text in both themes (at least 4.5:1), one spacing and type scale, line icons; the vocals mode uses the same player controls
+- Phone and tablet: slide-in library, tuning panel over the lower part of the score, no page scrolling
+
+### Fixed
+
+- Opening a library song made with another separation model no longer claims that BS-RoFormer is unavailable
+- The empty *Vocals + Instrumental* screen no longer promises a tab and MIDI
+- Dropping a file while a job was running could enable the run button
+
 ## [0.5.0] - 2026-12-25
 
 Practice player with a backing track, loop and slow-down, standard notation in bass clef, tuning presets with 5-string support, and a song library that reopens songs instantly — in a desktop-style window with the tab drawn like a score.

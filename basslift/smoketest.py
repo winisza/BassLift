@@ -34,8 +34,6 @@ MAKE_WAV = r"""
   const dt = new DataTransfer(); dt.items.add(new File([buf], 'smoketest.wav', { type: 'audio/wav' }));
   const inp = document.getElementById('fileInput'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
   document.getElementById('transcriptionEngine').value = 'crepe';
-  document.getElementById('exportMidi').checked = true;
-  document.getElementById('exportBass').checked = true;
   document.getElementById('runBtn').click();
   return 'started';
 })()
@@ -54,7 +52,6 @@ def run(window, out: Path, save_dir: Path):
         report["pref_from_previous_run"] = js("localStorage.getItem('basslift_smoketest')")
         js(f"localStorage.setItem('basslift_smoketest', '{int(time.time())}')")
         report["backend_hidden"] = js("getComputedStyle(document.getElementById('backendSection')).display === 'none'")
-        report["fonts_ok"] = js("document.fonts.check('16px \"DM Sans\"') && document.fonts.check('16px \"Space Mono\"')")
         report["start"] = js(MAKE_WAV)
         stages = []
         while time.time() - t0 < 240:
@@ -67,7 +64,9 @@ def run(window, out: Path, save_dir: Path):
         report["seconds"] = round(time.time() - t0, 1)
         report["stages"] = stages
         report["error"] = js("document.getElementById('errorBox').textContent")
-        report["pills"] = js("[...document.querySelectorAll('#tabMeta .meta-pill')].map(p => p.textContent)")
+        # po wyniku: przeglądarka wczytuje czcionkę dopiero, gdy ekran jej używa
+        report["fonts_ok"] = js("document.fonts.check('16px \"DM Sans\"') && document.fonts.check('16px \"Space Mono\"')")
+        report["song_header"] = js("['songTitle', 'tabMeta', 'tabWarn'].map(id => document.getElementById(id).textContent)")
         tab = js("tabData") or ""
         report["tab_first_lines"] = tab.splitlines()[:6]
         # tabulatura graficzna: numer progu dla każdej nuty, łamanie wierszy przy zmianie okna
@@ -94,6 +93,13 @@ def run(window, out: Path, save_dir: Path):
         time.sleep(0.5)
         report["result_kept_after_mode_switch"] = js(
             "document.getElementById('tabOutput').classList.contains('show') && document.querySelectorAll('#tabView .t-fret').length")
+        # „Nowy utwór” nie kasuje wyniku, a zmiana stroju na tym ekranie go nie przelicza
+        report["new_song_keeps_result"] = js("""(() => { const before = tuningNotes.join(',');
+          document.getElementById('newBtn').click();
+          const start = screenNow();
+          setTuning(['D', 'A', 'D', 'G']);
+          document.querySelector('.back-btn').click();
+          return [start, screenNow(), tuningNotes.join(',') === before]; })()""")
         # odtwarzacz: ścieżki, przewinięcie z kursorem, odtwarzanie (wyciszone)
         report["player_tracks"] = js("Object.keys(playerTracks)")
         js("seekTo(beatToTime(4))")

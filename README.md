@@ -165,27 +165,27 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 ### Bass → Tablature
 
-The window works like a desktop app: settings and the run button in a sidebar, the result filling the rest of the window, the metronome in a bar at the bottom — no page scrolling. Choose or drop a song (anywhere on the window), pick options, hit run. The progress bar shows the real progress of separation and pitch tracking.
+The window works like a desktop app: your library in a sidebar, the song filling the rest of the window, the player and metronome in one bar at the bottom — no page scrolling. Click *New song* or drop a file anywhere on the window, check the separation and tuning, and make the tab; the previous result stays one click away. The progress screen shows the real progress of separation and pitch tracking.
 
-The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. Copy and .txt give the tab as plain text; the *Save* menu has .txt, MIDI, MusicXML, isolated bass and backing without bass (WAV).
+The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. The *Save* menu has everything: copy the tab as text, .txt, MusicXML, MIDI, isolated bass and backing without bass (WAV).
 
-**Practice player** under the score:
+**Practice player** at the bottom:
 
 - track: original, backing without bass (play along), or the isolated bass;
 - a cursor follows the music and highlights the note being played; click anywhere in the score to jump there;
 - drag across bars to loop them (Shift+click extends the loop, double-click loops one bar, click outside or Esc to clear);
 - tempo 50–120% without changing pitch;
-- *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click* adds a click on the detected beats.
+- *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click with the song* in the metronome menu adds a click on the detected beats.
 
 Shortcuts: ⌘O choose a file, ⌘↵ run, ⌘+ / ⌘− / ⌘0 zoom (Ctrl instead of ⌘ on Windows/Linux); Space play/pause, ← / → previous / next bar, Esc clear loop.
 
-Switching to *Vocals + Instrumental* and back keeps the result of each mode. In a narrow browser window (phone, tablet) the layout switches to a single scrolling column.
+Switching to *Vocals + Instrumental* and back keeps the result of each mode. In a narrow browser window (phone, tablet) the library slides in from a button in the toolbar and the tuning panel opens over the lower part of the score.
 
-After a result is shown, changing the threshold, grid, tuning or export options re-computes the tab in well under a second (no new separation); switching the engine re-runs only the pitch tracker.
+The *Tuning and notation* panel next to the score holds the settings of the open song: changing the tuning, grid or note detection re-computes the tab in well under a second (no new separation); switching the pitch tracking engine re-runs only that step.
 
-**Library.** Every extracted song is kept in a library in the sidebar (name, length, BPM, key, tuning). Clicking a song reopens it in a fraction of a second — no separation, no pitch tracking — with the settings you last used for it (tuning, threshold, grid, engine). Uploading the same recording again, even under another name, is recognised by its SHA-256 and is just as fast. The library lives in `~/Library/Application Support/BassLift/library` (Windows: `%APPDATA%\BassLift\library`, Linux: `~/.local/share/basslift/library`; `BASSLIFT_LIBRARY_DIR` overrides). Each song stores the original file, the bass and the backing track as FLAC and the analysis — roughly 40–80 MB for a 4-minute song (less with an MP3 original). The size limit (1–50 GB, default 3 GB) is set next to the library title; beyond it the least recently opened songs are removed. ✕ on a song (click twice) removes it.
+**Library.** Every extracted song is kept in a library in the sidebar (name, length, BPM, key, tuning). Clicking a song reopens it in a fraction of a second — no separation, no pitch tracking — with the settings you last used for it (tuning, threshold, grid, engine). Uploading the same recording again, even under another name, is recognised by its SHA-256 and is just as fast. The library lives in `~/Library/Application Support/BassLift/library` (Windows: `%APPDATA%\BassLift\library`, Linux: `~/.local/share/basslift/library`; `BASSLIFT_LIBRARY_DIR` overrides). Each song stores the original file, the bass and the backing track as FLAC and the analysis — roughly 40–80 MB for a 4-minute song (less with an MP3 original). The size limit (1–50 GB, default 3 GB) is set in the *…* menu, next to theme and language; beyond it the least recently opened songs are removed. ✕ on a song (click twice) removes it.
 
-**Tunings.** The tab follows the chosen tuning. If some notes are below the lowest string, they are marked with a red `?` and the result bar suggests a tuning in which everything is playable (one click to switch). For tunings lowered as a whole (½ step, whole step, Drop C…), the notation follows published bass books: it is written as in standard tuning (or Drop D), so a note on the staff is the same place on the neck; a line above the score says e.g. *Tune down ½ step: E♭–A♭–D♭–G♭*, the key pill shows the sounding key with the written key in brackets, and MusicXML carries the transposition so notation programs play the right pitch. Other tunings (Drop D, low B, 5-string) are written at sounding pitch.
+**Tunings.** The tab follows the chosen tuning. If some notes are below the lowest string, they are marked with a red `?` and the song header suggests a tuning in which everything is playable (one click to switch). For tunings lowered as a whole (½ step, whole step, Drop C…), the notation follows published bass books: it is written as in standard tuning (or Drop D), so a note on the staff is the same place on the neck; a line above the score says e.g. *Tune down ½ step: E♭–A♭–D♭–G♭*, the song header shows the sounding key with the written key in brackets, and MusicXML carries the transposition so notation programs play the right pitch. Other tunings (Drop D, low B, 5-string) are written at sounding pitch.
 
 Tunable parameters:
 
@@ -199,11 +199,11 @@ Tunable parameters:
 
 ### Vocals + Instrumental split
 
-Upload a song, choose what to extract (vocals, drums, bass, or other), hit run. Get two WAV files back.
+Choose a song and what to extract (vocals, drums, bass, or other). You get two tracks to play and save as WAV. They are not kept in the library.
 
 ### Metronome
 
-Always-visible play-along metronome with a BPM input (30–300) and tap tempo. After extraction, the detected BPM auto-fills the metronome. Audio click with visual beat indicator flash.
+Play-along metronome in the bottom bar (always one click away) with a BPM input (30–300) and tap tempo. After extraction, the detected BPM auto-fills the metronome. Audio click with visual beat indicator flash.
 
 ## API endpoints
 
