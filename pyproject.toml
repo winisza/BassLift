@@ -5,7 +5,7 @@
 [tool.briefcase]
 project_name = "BassLift"
 bundle = "io.github.winisza"
-version = "0.5.0"
+version = "0.6.0"
 url = "https://github.com/winisza/BassLift"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,7 +14,7 @@ author = "winisza"
 [tool.briefcase.app.basslift]
 formal_name = "BassLift"
 description = "Bass line extraction, transcription and tablature"
-long_description = "Separates the bass from a song, transcribes it to notes and writes a 4-string bass tab, MIDI and MusicXML. Runs fully locally."
+long_description = "Separates the bass from a song, transcribes it to notes and writes a 4- or 5-string bass tab, notation, MIDI and MusicXML. Runs fully locally."
 sources = ["basslift", "server.py", "web_gui.html", "logo", "fonts"]
 icon = "build/icons/basslift"   # generowana przez scripts/build_macos_app.sh z logo/
 requires = [

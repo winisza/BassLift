@@ -14,6 +14,16 @@ Everything runs locally on your machine. No audio is ever uploaded to a third-pa
 
 On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windows and Linux in your browser via a one-click launcher — see [Quick start](#quick-start).
 
+![BassLift in the dark theme: bass-clef notation with tab below it, two bars looped, the backing track without bass at 75% speed](docs/screenshot-notation.png)
+
+*Notation and tab in one system: bars 8–9 are looped and the backing track plays without bass at 75% speed.*
+
+![BassLift in the light theme: bass tab with rhythm marks, and the tuning and notation panel next to it](docs/screenshot-tab.png)
+
+*Tab with rhythm, hammer-ons, pull-offs and a dead note; tuning, rhythm grid and note detection are in the panel on the right.*
+
+The songs in the pictures come from [BabySlakh](https://zenodo.org/records/4603870), a part of Slakh2100 (CC BY 4.0), transcribed by BassLift without corrections.
+
 > **Experimental** — this is a personal project in active development. Expect rough edges, breaking changes, and quirky behavior on edge cases. Feedback and issues welcome.
 >
 > **Best on modern GPU or Apple Silicon.** Demucs separation is the heaviest step — a 3-minute song takes ~5-30 seconds on an NVIDIA GPU (CUDA) or Apple Silicon (M1/M2/M3/M4 via MPS), versus 2-4 minutes on CPU. See [GPU acceleration](#gpu-acceleration-strongly-recommended) below.
@@ -38,7 +48,7 @@ Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcrib
 
 Measured with `eval/evaluate.py` (mir_eval note F1: onset within ±50 ms and correct pitch, after snapping to the rhythm grid):
 
-| Data | v0.3.0¹ | v0.5.0 (CREPE) | now (BassNet) |
+| Data | v0.3.0¹ | v0.5.0 (CREPE) | v0.6.0 (BassNet) |
 |---|---|---|---|
 | [BabySlakh](https://zenodo.org/records/4603870): 19 full mixes, 60 s each, **whole pipeline** | 0.41 | 0.71 | **0.92** |
 | [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099): 17 lines on a real electric bass | — | 0.76 | **0.96** |
@@ -59,7 +69,7 @@ None of these recordings were used to train BassNet; the FiloBass test players d
 
 **Time and memory**, 60 s of a full mix on 4 CPU cores with bf16 support (no GPU):
 
-| | v0.5.0 | now |
+| | v0.5.0 | v0.6.0 |
 |---|---|---|
 | Separation (BS-RoFormer SW) | 149 s | **78 s** |
 | Note detection | 57 s | **0.7 s** |
@@ -144,7 +154,7 @@ A self-contained app with a native window: after building it you need no Python,
 scripts/build_macos_app.sh
 ```
 
-About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.5.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
+About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.6.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
 
 - Models are downloaded on first use (~900 MB) into the same caches the launcher uses (`~/.cache/…`), so both share them.
 - Saving tab/MIDI/MusicXML/WAV opens a native "Save as" dialog; copy goes to the system clipboard.

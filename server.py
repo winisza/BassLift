@@ -24,7 +24,7 @@ from basslift.transcribe import DEFAULT_ENGINE
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s")
 log = logging.getLogger("basslift")
 
-app = FastAPI(title="BassLift", version="0.5.0")
+app = FastAPI(title="BassLift", version="0.6.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
@@ -46,7 +46,7 @@ for static in ("logo", "fonts"):
     if (ROOT_DIR / static).is_dir():
         app.mount(f"/{static}", StaticFiles(directory=ROOT_DIR / static), name=static)
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 
 ALLOWED_SUFFIXES = {".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac"}
 
