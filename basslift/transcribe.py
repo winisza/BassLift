@@ -1,6 +1,9 @@
-"""Transkrypcja basu: tor wysokości (CREPE / pyin) -> nuty zakotwiczone w onsetach.
+"""Transkrypcja basu.
 
-Wysokość dźwięku z trackera jest pewna w środku nuty, ale jego okno analizy spóźnia
+Domyślnie BassNet (bassnet.py): jedna mała sieć daje wysokość, początki nut i technikę gry.
+Zapasowo tor wysokości CREPE / pyin -> nuty zakotwiczone w onsetach.
+
+Tor zapasowy: wysokość dźwięku z trackera jest pewna w środku nuty, ale jego okno analizy spóźnia
 początek (pyin ~90 ms) i nie widzi powtórzeń tego samego dźwięku. Dlatego:
   1. segmenty = ciągłe klatki z tą samą wysokością,
   2. segment dzielony na onsetach wewnątrz (powtórzenia),
@@ -16,9 +19,12 @@ from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
-from .rhythm import BeatGrid, choose_grid, quantize, track_beats
+from .rhythm import BeatGrid, beat_grids, main_grid, quantize, track_beats
 
 log = logging.getLogger("basslift")
+
+ENGINES = ("bassnet", "crepe", "pyin")
+DEFAULT_ENGINE = "bassnet"
 
 PYIN_FREQ_MIN = 30.0
 # Najniższy bin CREPE to ~31.7 Hz — przy fmin poniżej torchcrepe maskuje wszystkie
@@ -32,6 +38,10 @@ MIN_NOTE = 0.05           # s — krótsze segmenty to artefakty
 MAX_GAP = 0.06            # s — dziura bez tonu, którą jeszcze sklejamy w jedną nutę
 SETTLE = 0.02             # s — atak pomijany przy liczeniu wysokości
 ONSET_HOP = 256           # przy 22050 Hz = 11.6 ms
+# suwak pewności 0 / 40 / 127 -> próg P(onset) i najniższa pewność nuty; środek z train/tune_decoder.py
+BASSNET_ONSET = (0.2, 0.5, 0.8)
+BASSNET_CONFIDENCE = (0.15, 0.5, 0.75)
+MIN_RETUNE = 0.12         # półtony — od takiego odstrojenia nagranie jest przestrajane przed siecią
 CREPE_BATCH = 32          # ~37 MB RAM na klatkę w batchu (im2col drugiej warstwy): 32 ≈ 1.6 GB
 
 Progress = Optional[Callable[[float], None]]  # ułamek 0..1 bieżącego etapu
@@ -49,6 +59,8 @@ class PitchTrack:
 
 def slider_threshold(engine: str, slider: int) -> float:
     """Suwak 0..127 -> próg voiced prob (pyin) / periodicity (CREPE)."""
+    if engine == "bassnet":
+        return float(np.interp(slider, [0, 40, 127], BASSNET_ONSET))
     if engine == "pyin":
         return 0.10 + slider / 127 * 0.50
     return 0.21 + slider / 127 * 0.30
@@ -117,6 +129,70 @@ def track_pitch_pyin(y: np.ndarray, sr: int, slider: int, progress: Progress = N
     return PitchTrack(times=librosa.times_like(f0, sr=22050, hop_length=hop),
                       midi=_hz_to_midi(f0), confidence=prob,
                       threshold=slider_threshold("pyin", slider), latency=0.14, engine="pyin")
+
+
+def recording_tuning(y16: np.ndarray) -> float:
+    """Odchyłka stroju nagrania od A=440 w półtonach (-0.5..0.5) ze szczytów widma.
+    Liczona przed siecią, bo dźwięk w połowie między półtonami jest dla niej niejednoznaczny."""
+    n = 8192
+    starts = np.arange(0, max(1, len(y16) - n), 4000)
+    starts = starts[::max(1, len(starts) // 400)]
+    win = np.hanning(n)
+    lo, hi = int(70 * n / 16000), int(700 * n / 16000)  # niżej bin FFT jest szerszy niż półton
+    z = 0j
+    for a in starts:
+        seg = y16[a:a + n]
+        if len(seg) < n:
+            continue
+        m = np.log(np.abs(np.fft.rfft(seg * win)) + 1e-9)
+        mid = m[lo:hi]
+        k = np.flatnonzero((mid > m[lo - 1:hi - 1]) & (mid >= m[lo + 1:hi + 1]) & (mid > mid.max() - 3.0)) + lo
+        if not len(k):
+            continue
+        l, c, r = m[k - 1], m[k], m[k + 1]
+        midi = 69 + 12 * np.log2((k + 0.5 * (l - r) / (l - 2 * c + r + 1e-12)) * 16000 / n / 440)
+        z += np.sum(np.exp(c) * np.exp(2j * np.pi * midi))
+    return float(np.angle(z) / (2 * np.pi)) if abs(z) > 0 else 0.0
+
+
+def predict_bassnet(y: np.ndarray, sr: int, progress: Progress = None) -> Dict[str, np.ndarray]:
+    """Wynik sieci co 10 ms w czasie nagrania, plus `tuning` (półtony)."""
+    from scipy.signal import resample_poly
+    from . import bassnet
+    g = math.gcd(sr, bassnet.SR)
+    y16 = resample_poly(y, bassnet.SR // g, sr // g).astype(np.float32) if sr != bassnet.SR else y
+    tuning = recording_tuning(y16)
+    rate = 1.0
+    if abs(tuning) >= MIN_RETUNE:      # odtwarzamy odrobinę wolniej / szybciej, żeby trafić w A=440
+        rate = 2 ** (-tuning / 12)
+        n = int(len(y16) / rate)
+        y16 = np.interp(np.arange(n) * rate, np.arange(len(y16)), y16).astype(np.float32)
+    pred = bassnet.predict(y16, progress=progress)
+    return {"pitch": pred["pitch"].astype(np.float16), "onset": pred["onset"].astype(np.float16),
+            "tech": pred["tech"].astype(np.float16), "level": pred["level"].astype(np.float16),
+            "tuning": tuning, "rate": rate}
+
+
+def notes_bassnet(pred: Dict[str, np.ndarray], threshold: float, rms_t: np.ndarray, rms: np.ndarray) -> List[Dict]:
+    from . import bassnet
+    found = bassnet.decode({k: pred[k].astype(np.float32) for k in ("pitch", "onset", "tech", "level")}, threshold)
+    least = float(np.interp(threshold, BASSNET_ONSET, BASSNET_CONFIDENCE))
+    loud_ref = np.percentile(rms, 98) + 1e-9
+    out = []
+    for n in found:
+        confidence = n["confidence"] * (0.5 + 0.5 * n["onset"])
+        if confidence < least:
+            continue
+        if not BASS_MIDI_MIN <= n["pitch"] <= BASS_MIDI_MAX + 7:
+            continue
+        start, end = n["start"] * pred["rate"], n["end"] * pred["rate"]
+        attack = (rms_t >= start) & (rms_t <= start + 0.08)
+        peak = float(np.max(rms[attack])) if np.any(attack) else 0.0
+        out.append({"start": round(max(0.0, start), 4), "end": round(end, 4), "pitch": n["pitch"],
+                    "velocity": int(np.clip(40 + 87 * peak / loud_ref, 40, 127)),
+                    "confidence": round(confidence, 3),
+                    "tech": bassnet.TECHS[n["tech"]]})
+    return out
 
 
 def _hz_to_midi(f0):
@@ -273,12 +349,13 @@ class Analysis:
     rms_t: np.ndarray
     rms: np.ndarray
     duration: float
+    pred: Optional[Dict] = None   # wynik BassNet (track jest wtedy pusty)
 
 
 def analyze(bass: np.ndarray, sr: int, mix: Optional[np.ndarray] = None,
-            engine: str = "crepe", slider: int = 40,
+            engine: str = DEFAULT_ENGINE, slider: int = 40,
             grid: Optional[BeatGrid] = None, track: Optional[PitchTrack] = None,
-            on_stage: Optional[Callable[[str, float], None]] = None) -> Analysis:
+            on_stage: Optional[Callable[[str, float], None]] = None, pred: Optional[Dict] = None) -> Analysis:
     """`grid` / `track` można podać z cache (ewaluacja, ponowna transkrypcja) — reszta jest
     tania. `on_stage(etap, ułamek)` raportuje postęp etapów "beats" i "pitch"."""
     import librosa
@@ -290,6 +367,14 @@ def analyze(bass: np.ndarray, sr: int, mix: Optional[np.ndarray] = None,
         report("beats", 0.0)
         grid = track_beats(to_mono(mix if mix is not None else bass), sr, duration)
     log.info("  Beaty: %.1f BPM, metrum %d/4", grid.bpm, grid.beats_per_bar)
+
+    if engine == "bassnet":
+        report("pitch", 0.0)
+        pred = pred or predict_bassnet(y, sr, progress=lambda f: report("pitch", f))
+        rms_t, rms = rms_envelope(librosa.resample(y, orig_sr=sr, target_sr=22050) if sr != 22050 else y)
+        none = np.zeros(0)
+        track = PitchTrack(none, none, none, slider_threshold(engine, slider), 0.0, engine)
+        return Analysis(grid, track, none, none, rms_t, rms, duration, pred)
 
     if track is None:
         report("pitch", 0.0)
@@ -309,18 +394,25 @@ def with_slider(a: Analysis, slider: int) -> Analysis:
 
 def finish(a: Analysis, quantize_mode: str = "auto") -> Transcription:
     """Segmentacja i kwantyzacja — szybkie, można powtarzać przy zmianie ustawień."""
-    voiced = (a.track.confidence >= a.track.threshold) & np.isfinite(a.track.midi)
-    tuning = estimate_tuning(a.track, voiced)
+    if getattr(a, "pred", None):      # starsze analizy z biblioteki nie mają tego pola
+        tuning = a.pred["tuning"]
+        raw = notes_bassnet(a.pred, a.track.threshold, a.rms_t, a.rms)
+    else:
+        voiced = (a.track.confidence >= a.track.threshold) & np.isfinite(a.track.midi)
+        tuning = estimate_tuning(a.track, voiced)
+        raw = segment_notes(a.track, a.onsets, a.onset_strength, a.rms_t, a.rms, tuning)
     log.info("  Strój: %+.0f centów względem A=440", tuning * 100)
-    raw = segment_notes(a.track, a.onsets, a.onset_strength, a.rms_t, a.rms, tuning)
     grid = copy.deepcopy(a.grid)  # quantize przesuwa numerację taktów
-    if quantize_mode == "auto":
-        quantize_mode = choose_grid(raw, grid)
     notes = quantize(raw, grid, quantize_mode)
+    if quantize_mode == "auto":
+        used = {n["sub"] for n in notes}
+        quantize_mode = main_grid(beat_grids(raw, a.grid))
+        if len(used) > 1:
+            quantize_mode = "mixed"
     return Transcription(notes=notes, raw_notes=raw, grid=grid, duration=a.duration,
                          tuning_cents=round(tuning * 100, 1), quantize_mode=quantize_mode)
 
 
 def transcribe(bass: np.ndarray, sr: int, mix: Optional[np.ndarray] = None,
-               engine: str = "crepe", slider: int = 40, quantize_mode: str = "auto") -> Transcription:
+               engine: str = DEFAULT_ENGINE, slider: int = 40, quantize_mode: str = "auto") -> Transcription:
     return finish(analyze(bass, sr, mix, engine, slider), quantize_mode)

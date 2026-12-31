@@ -19,7 +19,7 @@ SR = 22050
 def fake_models(monkeypatch):
     calls = {"separate": 0, "analyze": []}
 
-    def separate(path, model="htdemucs", progress=None):
+    def separate(path, model="htdemucs", progress=None, target=None):
         calls["separate"] += 1
         if Path(path).suffix == ".m4a":
             raise OSError("cannot decode")
@@ -31,7 +31,7 @@ def fake_models(monkeypatch):
         quiet = np.zeros_like(bass)
         return SR, {"bass": bass, "drums": quiet, "other": quiet, "vocals": quiet}
 
-    def analyze(bass, sr, mix=None, engine="crepe", slider=40, grid=None, track=None, on_stage=None):
+    def analyze(bass, sr, mix=None, engine="crepe", slider=40, grid=None, track=None, on_stage=None, pred=None):
         calls["analyze"].append({"engine": engine, "grid_reused": grid is not None})
         report = on_stage or (lambda *a: None)
         if grid is None:

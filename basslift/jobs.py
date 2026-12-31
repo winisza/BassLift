@@ -29,12 +29,14 @@ log = logging.getLogger("basslift")
 JOB_TTL = 1800   # s — tyle trzymamy wyniki i pliki zadania od ostatniego użycia
 MAX_JOBS = 8
 
-# Udział etapów w pasku postępu, zmierzony na M5 Pro dla minuty audio:
-# htdemucs 3.5 s, BS-RoFormer 23 s, beaty 1 s, CREPE 22 s
-def extract_stages(model: str) -> Dict:
-    sep = 0.50 if model in separation.ROFORMER_MODELS else 0.15
-    return {"download": (0.0, 0.0), "separation": (0.0, sep), "beats": (sep, sep + 0.03),
-            "pitch": (sep + 0.03, 0.97), "notation": (0.97, 1.0)}
+# Udział etapów w pasku postępu. Czasy na minutę audio (M5 Pro): htdemucs 3.5 s, CREPE 22 s, beaty 1 s;
+# BS-RoFormer 23 s przed skróceniem zakładek (dziś ok. połowy), BassNet 1–2 s (zmierzone na 4 rdzeniach CPU)
+def extract_stages(model: str, engine: str = tr.DEFAULT_ENGINE) -> Dict:
+    roformer = model in separation.ROFORMER_MODELS
+    sep = (0.88 if roformer else 0.60) if engine == "bassnet" else (0.35 if roformer else 0.15)
+    beats = sep + (0.05 if engine == "bassnet" else 0.03)
+    return {"download": (0.0, 0.0), "separation": (0.0, sep), "beats": (sep, beats),
+            "pitch": (beats, 0.97), "notation": (0.97, 1.0)}
 
 
 PITCH_ONLY_STAGES = {"pitch": (0.00, 0.95), "notation": (0.95, 1.00)}
@@ -183,8 +185,8 @@ class JobStore:
             if p["library_id"] and self.library.has(p["library_id"], model):
                 p["library_model"] = model
                 return self._run_from_library(job)
-        report = self._reporter(job, extract_stages(model))
-        s.sr, stems = _separate(p, report)
+        report = self._reporter(job, extract_stages(model, p["engine"]))
+        s.sr, stems = _separate(p, report, "bass")
         bass, rest = separation.two_stems(stems, "bass")
         source, s.fallback = separation.bass_for_transcription(stems, s.sr)
         separation.save_wav(s.workdir / "source.wav", source, s.sr)
@@ -314,7 +316,7 @@ class JobStore:
     def _run_separate(self, job: Job):
         report = self._reporter(job, SEPARATE_STAGES)
         s, p = job.session, job.params
-        s.sr, stems = _separate(p, report)
+        s.sr, stems = _separate(p, report, p["stem"])
         report("saving", 0.0)
         target, accomp = separation.two_stems(stems, p["stem"])
         accomp_label = {"vocals": "instrumental", "bass": "no_bass",
@@ -326,14 +328,15 @@ class JobStore:
                       "accomp_id": accomp_id, "accomp_label": accomp_label}
 
 
-def _separate(p: Dict, report):
+def _separate(p: Dict, report, target: str):
     model = p["separation_model"] = separation.effective_model(p["demucs_model"])
     report("download" if separation.needs_download(model) else "separation", 0.0)
     try:
-        return separation.separate(p["src"], model, progress=lambda f: report("separation", f))
+        return separation.separate(p["src"], model, progress=lambda f: report("separation", f),
+                                   target=target)
     except Exception as e:  # demucs.api.LoadAudioError, brak modelu itp.
         hint = " (m4a/aac wymaga zainstalowanego ffmpeg)" if p["src"].suffix in {".m4a", ".aac"} else ""
-        raise RuntimeError(f"Demucs nie przetworzył pliku{hint}: {e}") from e
+        raise RuntimeError(f"Separacja nie przetworzyła pliku{hint}: {e}") from e
 
 
 ALLOWED_MODELS = {"bs_roformer_sw", "htdemucs", "htdemucs_ft", "mdx_extra"}
@@ -361,5 +364,5 @@ def extract_params(demucs_model: str, note_threshold: int, tuning: str, export_m
         "export_midi": export_midi == "yes",
         "export_bass": export_bass == "yes",
         "quantize": quantize if quantize in ("auto", "8", "8t", "16", "16t") else "auto",
-        "engine": "pyin" if transcription_engine == "pyin" else "crepe",
+        "engine": transcription_engine if transcription_engine in tr.ENGINES else tr.DEFAULT_ENGINE,
     }
