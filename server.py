@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from basslift import jobs
 from basslift.library import Library, default_dir
+from basslift.transcribe import DEFAULT_ENGINE
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s  %(message)s")
 log = logging.getLogger("basslift")
@@ -195,7 +196,7 @@ def create_job(
     export_midi: str = Form("no"),
     export_bass: str = Form("no"),
     quantize: str = Form("auto"),               # auto | 8 | 8t | 16 | 16t
-    transcription_engine: str = Form("crepe"),  # crepe | pyin
+    transcription_engine: str = Form(DEFAULT_ENGINE),  # bassnet | crepe | pyin
 ):
     if kind not in {"extract", "separate"}:
         raise HTTPException(400, f"Nieznany rodzaj zadania: {kind}")
@@ -220,7 +221,7 @@ def retranscribe(
     export_midi: str = Form("no"),
     export_bass: str = Form("no"),
     quantize: str = Form("auto"),
-    transcription_engine: str = Form("crepe"),
+    transcription_engine: str = Form(DEFAULT_ENGINE),
 ):
     parent = _job_or_404(job_id)
     if parent.kind != "extract" or not parent.session.analyses:
@@ -282,7 +283,7 @@ def library_open(
     export_midi: str = Form("no"),
     export_bass: str = Form("no"),
     quantize: str = Form("auto"),
-    transcription_engine: str = Form("crepe"),
+    transcription_engine: str = Form(DEFAULT_ENGINE),
 ):
     _cleanup_cache()
     params = jobs.extract_params(jobs.separation.DEFAULT_MODEL, note_threshold, tuning, export_midi,
@@ -340,7 +341,7 @@ def extract(
     export_midi: str = Form("no"),
     export_bass: str = Form("no"),
     quantize: str = Form("auto"),  # auto | 8 | 8t | 16 | 16t
-    transcription_engine: str = Form("crepe"),  # "crepe" | "pyin"
+    transcription_engine: str = Form(DEFAULT_ENGINE),
 ):
     params = jobs.extract_params(demucs_model, note_threshold, tuning, export_midi, export_bass,
                                  quantize, transcription_engine)

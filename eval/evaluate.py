@@ -119,7 +119,28 @@ def load_idmt():
         }
 
 
-DATASETS = {"synthetic": load_synthetic, "babyslakh": load_babyslakh, "idmt": load_idmt}
+def load_npz(name, crop=None):
+    """Zbiory z train/ (synth.py, prepare_filobass.py): bas z separacji albo z syntezy, bez miksu."""
+    for f in sorted((DATA / "train" / name).glob("*.npz")):
+        d = np.load(f)
+        info = json.loads(str(d["info"]))
+        audio = f.with_suffix(".wav")
+        if not audio.exists():
+            sf.write(audio, d["bass"], 16000)
+        techs = ["normal", "slap", "pop", "dead", "legato", "slide", "harmonic"]
+        notes = [{"start": float(a), "end": float(b), "pitch": int(p), "tech": techs[int(k)] if k >= 0 else None}
+                 for a, b, p, k, *_ in d["notes"]]
+        beats = info.get("beats", [])
+        yield name, f.stem, audio, {
+            "notes": [n for n in notes if n["tech"] != "dead"], "dead": [n for n in notes if n["tech"] == "dead"],
+            "beats": beats, "downbeats": info.get("downbeats") or beats[::info.get("bpb", 4)],
+            "time_sig": info.get("bpb", 4), "bpm": info.get("bpm", 0.0), "oracle_bass": [audio]}
+
+
+# filobass: 13 prawdziwych nagrań jazzowych (kontrabas po separacji), basiści nieobecni w zbiorze uczącym
+DATASETS = {"synthetic": load_synthetic, "babyslakh": load_babyslakh, "idmt": load_idmt,
+            "filobass": lambda: load_npz("filo_test"), "techniques": lambda: load_npz("synth_test")}
+CROPPED = {"babyslakh", "filobass"}   # długie utwory: liczymy fragment --crop
 
 
 # ────────────────────────────────────────────────
@@ -141,6 +162,7 @@ def crop_truth(truth, crop):
     shift = lambda xs: [x - t0 for x in xs if t0 <= x < t1]
     in_force = [n for t, n in truth.get("time_sigs", []) if t <= t0 + 0.1]  # metrum w oknie
     return {**truth, "time_sig": in_force[-1] if in_force else truth["time_sig"],
+            "dead": [n for n in truth.get("dead", []) if t0 <= n["start"] < t1],
             "notes": [{**n, "start": n["start"] - t0, "end": min(n["end"], t1) - t0}
                       for n in truth["notes"] if t0 <= n["start"] < t1 - 0.05],
             "beats": shift(truth["beats"]), "downbeats": shift(truth["downbeats"])}
@@ -159,7 +181,7 @@ def separated(d, mix_path, truth, mode, crop, fresh, model="htdemucs"):
         if not (d / "mix.wav").exists() or fresh:
             mix, sr = read_crop(mix_path, crop)
             sf.write(d / "mix.wav", mix, sr)
-        sr, stems = separation.separate(d / "mix.wav", model)
+        sr, stems = separation.separate(d / "mix.wav", model, target="bass")
         bass, rest = separation.two_stems(stems, "bass")
         source, fallback = separation.bass_for_transcription(stems, sr)  # jak w server.py
         separation.save_wav(bass_p, bass, sr)
@@ -183,7 +205,13 @@ def cached(path: Path, fresh, compute):
 # ────────────────────────────────────────────────
 # Metryki
 # ────────────────────────────────────────────────
+def pitched(notes):
+    """Bez martwych nut (x) — nie mają wysokości, więc nie liczą się do F1."""
+    return [n for n in notes if n.get("tech") != "dead"]
+
+
 def note_scores(ref, est):
+    est = pitched(est)
     if not est or not ref:
         return 0.0, 0.0, 0.0
     to_iv = lambda ns: np.array([[n["start"], max(n["end"], n["start"] + 1e-3)] for n in ns])
@@ -241,7 +269,7 @@ def notation_scores(truth, result):
     pos_ok — miejsce w takcie jak w GT; pos_ok_shift — po przesunięciu kresek o najlepszą
     stałą liczbę beatów (czyli błędy, których nie naprawi przesunięcie taktu);
     bar_shift — to przesunięcie w beatach (0 = kreski taktowe na miejscu)."""
-    ref, est = truth["notes"], result.notes
+    ref, est = truth["notes"], pitched(result.notes)
     pairs = match_pairs(ref, est)
     out = {"pos_ok": float("nan"), "pos_ok_shift": float("nan"), "dur_ok": float("nan"), "bar_shift": float("nan")}
     if len(pairs) < 4 or not truth.get("beats"):
@@ -274,20 +302,20 @@ def notation_scores(truth, result):
 def run_track(dataset, name, mix_path, truth, engine, separation_mode, crop, fresh, model="htdemucs"):
     """Separacja + analiza (z cache) + transkrypcja. Zwraca kontekst do metryk i diagnozy."""
     mode = separation_mode or ("demucs" if dataset == "babyslakh" else "oracle")
-    crop = crop if dataset == "babyslakh" else None  # syntetyka i IDMT są krótkie
+    crop = crop if dataset in CROPPED else None  # syntetyka i IDMT są krótkie
     tag = (mode if mode == "oracle" or model == "htdemucs" else model) + (f"_{crop[0]:g}-{crop[1]:g}s" if crop else "")
     d = CACHE / dataset / name / tag
     d.mkdir(parents=True, exist_ok=True)
     bass_p, bass, rest, sr = separated(d, mix_path, truth, mode, crop, fresh, model)
     truth = crop_truth(truth, crop)
     from basslift import rhythm
-    raw_beats = cached(d / "beats.pkl", fresh, lambda: rhythm.detect_beats(tr.to_mono(bass + rest), sr))
-    beats, downbeats, downbeat_act = raw_beats
-    grid = rhythm.build_grid(beats, downbeats, len(bass) / sr, downbeat_act)  # zawsze świeży
+    act = cached(d / "beat_act.pkl", fresh, lambda: rhythm.detect_beats(tr.to_mono(bass + rest), sr))
+    grid = rhythm.build_grid(*rhythm.beats_from_activations(act), len(bass) / sr)  # zawsze świeży
     t0 = time.time()
     fb = "_fallback" if (d / "fallback").exists() else ""  # inne źródło -> inny cache wysokości
-    track = cached(d / f"pitch_{engine}{fb}.pkl", fresh,
-                   lambda: (tr.track_pitch_pyin if engine == "pyin" else tr.track_pitch_crepe)(tr.to_mono(bass), sr, 40))
+    track = None if engine == "bassnet" else cached(  # BassNet liczy się w sekundę — bez cache
+        d / f"pitch_{engine}{fb}.pkl", fresh,
+        lambda: (tr.track_pitch_pyin if engine == "pyin" else tr.track_pitch_crepe)(tr.to_mono(bass), sr, 40))
     analysis = tr.analyze(bass, sr, engine=engine, grid=grid, track=track)
     result = tr.finish(analysis)
     return {"dataset": dataset, "name": name, "truth": truth, "result": result, "analysis": analysis,
@@ -311,10 +339,10 @@ def evaluate_track(dataset, name, mix_path, truth, engine, separation_mode, crop
         "tuning": result.tuning_cents, "tuning_true": truth.get("tuning_cents"),
         "fallback": int(bool(fb)),
     }
-    if truth.get("beats"):
+    if len(truth.get("beats") or []) > 3:
         row["beat_F"], row["downbeat_F"] = beat_scores(truth, result.grid)
         row.update(notation_scores(truth, result))
-    if row["bpm_true"]:
+    if row["bpm_true"] and truth.get("beats"):
         row["bpm_err_%"] = 100 * abs(row["bpm"] - row["bpm_true"]) / row["bpm_true"]
     if baseline:
         fn = baseline.transcribe_bass_crepe if engine == "crepe" else baseline.transcribe_bass
@@ -348,10 +376,10 @@ def print_table(rows):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", choices=list(DATASETS), action="append")
-    ap.add_argument("--engine", choices=["crepe", "pyin"], default="crepe")
+    ap.add_argument("--engine", choices=list(tr.ENGINES), default=tr.DEFAULT_ENGINE)
     ap.add_argument("--separation", choices=["demucs", "oracle"],
                     help="źródło basu (domyślnie: oracle dla syntetyki, demucs dla Slakh)")
-    ap.add_argument("--demucs-model", default="htdemucs", help="np. htdemucs_ft")
+    ap.add_argument("--demucs-model", default="bs_roformer_sw", help="np. htdemucs")
     ap.add_argument("--baseline", type=Path, help="stary server.py do porównania")
     ap.add_argument("--limit", type=int, help="maks. liczba utworów na zestaw")
     ap.add_argument("--crop", type=float, nargs=2, default=[30, 90], metavar=("OD", "DO"),

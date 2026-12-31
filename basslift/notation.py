@@ -24,7 +24,7 @@ REFERENCE_TUNINGS = {"standard": [28, 33, 38, 43], "drop_d": [26, 33, 38, 43],
 MAX_TUNE_DOWN = 4
 MAX_FRET = 20
 LETTER_PC = [0, 2, 4, 5, 7, 9, 11]  # C D E F G A H
-QUANT_LABELS = {"8": "1/8", "8t": "1/8T", "16": "1/16", "16t": "1/16T"}
+QUANT_LABELS = {"8": "1/8", "8t": "1/8T", "16": "1/16", "16t": "1/16T", "mixed": "1/16 + 1/8T"}
 
 
 # ────────────────────────────────────────────────
@@ -75,43 +75,68 @@ def tuning_info(tuning_list: List[str]) -> Dict:
             "base": base, "transpose": down}
 
 
-def fingering(pitches: List[int], open_pitches: List[int]) -> List[Optional[Tuple[int, int]]]:
-    """(struna, próg) dla każdej nuty — Viterbi minimalizujący ruchy ręki w całej frazie
-    zamiast zachłannego wyboru nuta po nucie. Nuty poza gryfem -> None."""
-    cands = [[(s, p - o) for s, o in enumerate(open_pitches) if 0 <= p - o <= MAX_FRET]
-             for p in pitches]
+# Palcowanie: ręka leży na progach H..H+3 (rozciągnięcie do H+4 kosztuje). Wagi sprawdzone na 17 liniach
+# z palcowaniem basisty (IDMT): struna i próg jak u człowieka w 87 % nut; samo minimalizowanie ruchu między
+# nutami dawało 66 %, bo pusta struna wydawała się darmowa także w środku gryfu.
+HAND_SPAN, HAND_MAX = 3, 16
+HARMONIC_FRETS = {12: 12, 19: 7, 24: 5}    # półtony nad pustą struną -> próg flażoletu
 
-    def position_cost(fret):
-        return 0.12 * fret + (0.8 if fret > 12 else 0.0)
 
-    def move_cost(a, b):
-        (sa, fa), (sb, fb) = a, b
-        cost = 0.3 * abs(sa - sb)
-        if fa and fb:  # pusta struna nie wymaga ruchu ręki
-            shift = abs(fa - fb)
-            cost += 0.25 * shift + 1.2 * max(0, shift - 3)  # rozpiętość dłoni ~4 progi
-        return cost
+def fingering(pitches: List[int], open_pitches: List[int],
+              techs: Optional[List[Optional[str]]] = None) -> List[Optional[Tuple[int, int]]]:
+    """(struna, próg) dla każdej nuty — Viterbi po (struna, pozycja ręki) dla całej frazy. Nuty poza
+    gryfem -> None. `techs`: legato i slide zostają na strunie poprzedniej nuty, flażolet
+    ("harmonic") dostaje próg węzła."""
+    techs = techs or [None] * len(pitches)
+    hands = np.arange(1, HAND_MAX + 1)
+    n_str = len(open_pitches)
+    shift = np.abs(hands[:, None] - hands[None])
+    move = 0.3 * shift + 0.3 * (shift > 0)
+    strings = np.arange(n_str)
+    cross = 0.15 * np.abs(strings[:, None] - strings[None])
+
+    def note_cost(pitch, tech):
+        cost = np.full((n_str, len(hands)), np.inf)
+        frets = [None] * n_str
+        for s, o in enumerate(open_pitches):
+            f = pitch - o
+            if tech == "harmonic" and f in HARMONIC_FRETS:
+                frets[s], cost[s] = HARMONIC_FRETS[f], 0.0
+            elif tech != "harmonic" and f == 0:
+                frets[s], cost[s] = 0, 0.8 + 0.05 * hands + 0.5 * np.clip(hands - 2, 0, 3) / 3
+            elif tech != "harmonic" and 0 < f <= MAX_FRET:
+                reach = f - hands
+                frets[s] = f
+                cost[s] = np.where((reach >= 0) & (reach <= HAND_SPAN + 1),
+                                   0.05 * hands + 0.8 * (reach == HAND_SPAN + 1), np.inf)
+        return cost, frets
 
     result: List[Optional[Tuple[int, int]]] = [None] * len(pitches)
-    idx = [i for i, c in enumerate(cands) if c]
-    if not idx:
+    total, steps = None, []
+    for i, pitch in enumerate(pitches):
+        cost, frets = note_cost(pitch, techs[i])
+        if not np.isfinite(cost).any() and techs[i] == "harmonic":  # nie z tego stroju: zwykła nuta
+            cost, frets = note_cost(pitch, None)
+        if not np.isfinite(cost).any():
+            continue
+        js = jh = None
+        if total is not None:
+            stay = 6.0 * (strings[:, None] != strings[None]) if techs[i] in ("legato", "slide") else 0.0
+            a = total[:, None, :] + (cross + stay)[:, :, None]      # [poprzednia struna, struna, ręka]
+            js, a = a.argmin(0), a.min(0)
+            b = a[:, :, None] + move[None]                          # [struna, poprzednia ręka, ręka]
+            jh = b.argmin(1)
+            cost = cost + b.min(1)
+        total = cost
+        steps.append((i, frets, js, jh))
+    if not steps:
         return result
-    cost = [position_cost(f) for _, f in cands[idx[0]]]
-    back = []
-    for prev_i, i in zip(idx, idx[1:]):
-        new_cost, ptr = [], []
-        for pos in cands[i]:
-            options = [cost[k] + move_cost(p, pos) for k, p in enumerate(cands[prev_i])]
-            k = min(range(len(options)), key=options.__getitem__)
-            new_cost.append(options[k] + position_cost(pos[1]))
-            ptr.append(k)
-        cost = new_cost
-        back.append(ptr)
-    k = min(range(len(cost)), key=cost.__getitem__)
-    for step in range(len(idx) - 1, -1, -1):
-        result[idx[step]] = cands[idx[step]][k]
-        if step:
-            k = back[step - 1][k]
+    s, h = np.unravel_index(int(np.argmin(total)), total.shape)
+    for i, frets, js, jh in reversed(steps):
+        result[i] = (int(s), int(frets[s]))
+        if js is not None:
+            h = jh[s, h]
+            s = js[s, h]
     return result
 
 
@@ -130,6 +155,8 @@ def estimate_key(notes: List[Dict]) -> Dict:
     Przy mniej niż 8 nutach: bez znaków przy kluczu."""
     hist = np.zeros(12)
     for n in notes:
+        if n.get("tech") == "dead":
+            continue
         hist[n["pitch"] % 12] += max(n.get("beats", 1.0), 0.25)
     if len(notes) < 8 or hist.std() == 0:
         return {"fifths": 0, "mode": "major", "tonic": 0}
@@ -172,6 +199,22 @@ def staff_step(pitch: int, key: Dict) -> Tuple[int, int]:
     return 7 * octave + letter, alter
 
 
+def technique_mark(tech: Optional[str], fret, prev_fret) -> str:
+    """Oznaczenie w tabulaturze: h / p (hammer-on, pull-off), / \\ (slide), x (martwa), * (flażolet),
+    T / P (kciuk i szarpnięcie w slapie). Pusty tekst = zwykła nuta."""
+    if tech in ("legato", "slide"):
+        if fret is None or prev_fret is None or fret == prev_fret:
+            return ""
+        up = fret > prev_fret
+        return ("h" if up else "p") if tech == "legato" else ("/" if up else "\\")
+    return {"dead": "x", "harmonic": "*", "slap": "T", "pop": "P"}.get(tech, "")
+
+
+def note_fingering(notes: List[Dict], open_pitches: List[int]):
+    """Palcowanie nut z technikami; martwa nuta (x) bierze strunę od sąsiedniej nuty."""
+    return fingering([n["pitch"] for n in notes], open_pitches, [n.get("tech") for n in notes])
+
+
 # ────────────────────────────────────────────────
 # Tabulatura ASCII
 # ────────────────────────────────────────────────
@@ -182,31 +225,40 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
 
     info = tuning_info(tuning_list)
     names, open_ = info["names"], info["open"]
-    sub = SUBDIVISIONS.get(quantize_mode, 4)
     bpb = grid.beats_per_bar
-    cols, cw = sub * bpb, 3
-    bars_per_line = max(1, 100 // (cols * cw + 1))
+    # kolumny na beat; przy mieszanym podziale beat z triolą ma 3 (6) kolumny, pozostałe 4
+    subs = {int(n["beat"] + 1e-6): n["sub"] for n in notes if quantize_mode == "mixed" and "sub" in n}
+    sub_of = lambda beat: subs.get(beat, SUBDIVISIONS.get(quantize_mode, 4))
 
-    cells: Dict[Tuple[int, int], Tuple[int, object]] = {}
-    outside = 0
-    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], open_)):
-        if pos is None:  # poza zakresem stroju: „?” na skrajnej strunie
+    cells: Dict[Tuple[int, int], Tuple[int, object]] = {}   # (beat od początku, kolumna)
+    outside, prev_fret = 0, None
+    for n, pos in zip(notes, note_fingering(notes, open_)):
+        if pos:
+            mark, fret = technique_mark(n.get("tech"), pos[1], prev_fret), pos[1]
+            pos = (pos[0], "x" if mark == "x" else f"{fret}*" if mark == "*" else
+                   f"{mark}{fret}" if mark in ("h", "p", "/", "\\") else fret)
+            prev_fret = fret
+        else:  # poza zakresem stroju: „?” na skrajnej strunie
             outside += 1
             pos = (0 if n["pitch"] < min(open_) else len(open_) - 1, "?")
-        slot = int(round(n["beat"] * sub))
-        cells.setdefault(divmod(slot, cols), pos)
-    n_bars = max(bar for bar, _ in cells) + 1 if cells else 1
+        beat = int(n["beat"] + 1e-6)
+        cells.setdefault((beat, int(round((n["beat"] - beat) * sub_of(beat)))), pos)
+    n_bars = max(beat for beat, _ in cells) // bpb + 1 if cells else 1
+    cw = 1 + max([2] + [len(str(p)) for _, p in cells.values()])
+    bars_per_line = max(1, 100 // (SUBDIVISIONS.get(quantize_mode, 4) * bpb * cw + 1))
+    width = lambda bar: cw * sum(sub_of(bar * bpb + k) for k in range(bpb))
 
     out = []
     for first in range(0, n_bars, bars_per_line):
         bars = range(first, min(first + bars_per_line, n_bars))
-        out.append("   " + "".join(str(b + 1).ljust(cols * cw + 1) for b in bars))
+        out.append("   " + "".join(str(b + 1).ljust(width(b) + 1) for b in bars))
         for si in reversed(range(len(names))):  # najcieńsza na górze
             row = names[si].ljust(2) + "|"
             for b in bars:
-                for c in range(cols):
-                    pos = cells.get((b, c))
-                    row += str(pos[1]).ljust(cw, "-") if pos and pos[0] == si else "-" * cw
+                for beat in range(b * bpb, (b + 1) * bpb):
+                    for c in range(sub_of(beat)):
+                        pos = cells.get((beat, c))
+                        row += str(pos[1]).ljust(cw, "-") if pos and pos[0] == si else "-" * cw
                 row += "|"
             out.append(row)
         out.append("")
@@ -242,8 +294,8 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     # strój obniżony w całości: nuty zapisane wyżej o `shift`, tonacja też (zapis jak w śpiewnikach)
     key = estimate_key([{**n, "pitch": n["pitch"] + shift} for n in notes])
     concert_key = estimate_key(notes) if shift else key
-    placed, occupied = [], {}
-    for n, pos in zip(notes, fingering([n["pitch"] for n in notes], open_)):
+    placed, occupied, prev_fret = [], {}, None
+    for n, pos in zip(notes, note_fingering(notes, open_)):
         # poza zakresem stroju: zostaje w nutach i odtwarzaczu, w TAB „?” na skrajnej strunie
         out = None if pos else ("low" if n["pitch"] < min(open_) else "high")
         string = len(open_) - 1 - pos[0] if pos else (len(open_) - 1 if out == "low" else 0)
@@ -261,7 +313,9 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
                        **_value(dur), "tail": tail,
                        "pieces": [{"bar": pb, "pos": round(po / DIVISIONS, 4), **_value(pd)}
                                   for pb, po, pd in _note_pieces(start, length, capacity)],
-                       "pitch": n["pitch"], "start": n["start"], "end": n["end"]})
+                       "pitch": n["pitch"], "start": n["start"], "end": n["end"],
+                       "mark": technique_mark(n.get("tech"), pos[1], prev_fret) if pos else ""})
+        prev_fret = pos[1] if pos else None
         occupied.setdefault(bar, []).append((off, off + dur))
     n_bars = max(occupied) + 1 if occupied else 0
 
@@ -354,8 +408,9 @@ def notes_to_midi_b64(notes: List[Dict], grid: BeatGrid) -> Optional[str]:
     midi.addTimeSignature(0, 0, bpb, 2, 24)  # mianownik jako potęga dwójki: 2 -> ćwierćnuta
     midi.addProgramChange(0, 0, 0, 33)      # Electric Bass (finger)
     for n in notes:
-        midi.addNote(0, 0, n["pitch"], n["beat"], max(n["beats"], 0.05),
-                     max(1, min(127, n.get("velocity", 90))))
+        dead = n.get("tech") == "dead"      # martwa nuta: krótkie, ciche stuknięcie
+        midi.addNote(0, 0, n["pitch"], n["beat"], 0.05 if dead else max(n["beats"], 0.05),
+                     max(1, min(127, n.get("velocity", 90) // (2 if dead else 1))))
     buf = io.BytesIO()
     midi.writeFile(buf)
     return base64.b64encode(buf.getvalue()).decode()
@@ -379,7 +434,8 @@ def _pieces(total: int):
         total -= piece[0]
 
 
-def _add_note(measure, spelled: Optional[Tuple[int, int, int]], piece, tie_start=False, tie_stop=False):
+def _add_note(measure, spelled: Optional[Tuple[int, int, int]], piece, tie_start=False, tie_stop=False,
+              dead=False):
     dur, kind, dots, triplet = piece
     note = ET.SubElement(measure, "note")
     if spelled is None:
@@ -403,6 +459,8 @@ def _add_note(measure, spelled: Optional[Tuple[int, int, int]], piece, tie_start
         tm = ET.SubElement(note, "time-modification")
         ET.SubElement(tm, "actual-notes").text = "3"
         ET.SubElement(tm, "normal-notes").text = "2"
+    if dead and spelled is not None:
+        ET.SubElement(note, "notehead").text = "x"
     if tie_start or tie_stop:
         notations = ET.SubElement(note, "notations")
         if tie_stop:
@@ -426,8 +484,8 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid, transpose: int = 0) -> 
     key = estimate_key([{**n, "pitch": n["pitch"] + transpose} for n in notes])
     # zapis jak w nutach basowych: oktawę wyżej, <transpose> mówi programom, jak to brzmi
     events = [(int(round(n["beat"] * DIVISIONS)), max(1, int(round(n["beats"] * DIVISIONS))),
-               spell(n["pitch"] + 12 + transpose, key)) for n in notes]
-    n_measures = max(1, math.ceil(max(s + d for s, d, _ in events) / capacity))
+               spell(n["pitch"] + 12 + transpose, key), n.get("tech") == "dead") for n in notes]
+    n_measures = max(1, math.ceil(max(s + d for s, d, *_ in events) / capacity))
 
     root = ET.Element("score-partwise", version="4.0")
     score_part = ET.SubElement(ET.SubElement(root, "part-list"), "score-part", id="P1")
@@ -459,7 +517,7 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid, transpose: int = 0) -> 
 
         m0, m1 = m * capacity, (m + 1) * capacity
         cursor = m0
-        for s, d, p in sorted(e for e in events if e[0] < m1 and e[0] + e[1] > m0):
+        for s, d, p, dead in sorted(e for e in events if e[0] < m1 and e[0] + e[1] > m0):
             start, end = max(s, m0, cursor), min(s + d, m1)
             if end <= start:
                 continue
@@ -469,7 +527,7 @@ def notes_to_musicxml(notes: List[Dict], grid: BeatGrid, transpose: int = 0) -> 
             for k, piece in enumerate(pieces):
                 continues = k < len(pieces) - 1 or (s + d > m1 and end == m1)
                 continued = k > 0 or start > s
-                _add_note(measure, p, piece, tie_start=continues, tie_stop=continued)
+                _add_note(measure, p, piece, tie_start=continues, tie_stop=continued, dead=dead)
             cursor = end
         for piece in _pieces(m1 - cursor):
             _add_note(measure, None, piece)

@@ -7,19 +7,25 @@ utworów, na których Demucs „gubił” bas. Kosztem ~6× dłuższej separacji
 i jako zapas, gdy audio-separator nie jest zainstalowany.
 """
 import logging
+import math
 import os
 import shutil
 import sys
 import tempfile
 import threading
+from contextlib import nullcontext
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, Optional
+from typing import Callable, Dict, Optional, Tuple
 
 import numpy as np
 
 log = logging.getLogger("basslift")
 
 ROFORMER_MODELS = {"bs_roformer_sw": "BS-Roformer-SW.ckpt"}
+# ścieżka aplikacji -> ścieżki modelu, z których się składa
+ROFORMER_PARTS = {"bass": ("bass",), "drums": ("drums",), "vocals": ("vocals",),
+                  "other": ("other", "guitar", "piano")}
 DEFAULT_MODEL = "bs_roformer_sw"
 MODEL_DIR = Path(os.environ.get("BASSLIFT_MODEL_DIR", Path.home() / ".cache" / "basslift" / "models"))
 
@@ -82,13 +88,18 @@ def needs_download(model: str) -> bool:
 
 
 def separate(path: Path, model: str = DEFAULT_MODEL,
-             progress: Optional[Callable[[float], None]] = None):
-    """Rozdziela plik na ścieżki. Zwraca (samplerate, {"bass"|"drums"|"other"|"vocals": [kanały, próbki]})."""
+             progress: Optional[Callable[[float], None]] = None, target: Optional[str] = None):
+    """Rozdziela plik na ścieżki. Zwraca (samplerate, {"bass"|"drums"|"other"|"vocals": [kanały, próbki]}).
+    `target` = potrzebna jest tylko ta ścieżka: RoFormer liczy wtedy tylko ją i zwraca
+    {target, "rest"}; gdyby bas wyszedł prawie pusty, liczy wszystkie (źródło awaryjne)."""
     model = effective_model(model)
     with _lock:
         try:
             if model in ROFORMER_MODELS:
-                return _separate_roformer(Path(path), ROFORMER_MODELS[model], progress)
+                sr, stems = _separate_roformer(Path(path), ROFORMER_MODELS[model], progress, target)
+                if target == "bass" and bass_lost(stems):
+                    sr, stems = _separate_roformer(Path(path), ROFORMER_MODELS[model], progress, None)
+                return sr, stems
             return _separate_demucs(Path(path), model, progress)
         finally:
             free_gpu_memory()
@@ -136,63 +147,127 @@ def _ensure_ffmpeg():
     os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
 
 
-def _roformer(filename: str):
-    if filename not in _separators:
-        from audio_separator.separator import Separator
-        _ensure_ffmpeg()
-        MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        out_dir = Path(tempfile.mkdtemp(prefix="basslift_sep_"))
-        if not (MODEL_DIR / filename).exists():
-            log.info("  Pobieram model %s (~700 MB, tylko za pierwszym razem)", filename)
-        sep = Separator(model_file_dir=str(MODEL_DIR), output_dir=str(out_dir),
-                        output_format="WAV", log_level=logging.WARNING)
-        sep.load_model(model_filename=filename)
-        _separators[filename] = (sep, out_dir)
+ROFORMER_FADE = 1.0      # s — zakładka sąsiednich fragmentów (przejście liniowe)
+ROFORMER_PEAK = 0.9      # model uczony na miksach z zapasem — głośniejsze przyciszamy na czas liczenia
+
+
+@dataclass
+class _Roformer:
+    net: object
+    stems: Tuple[str, ...]   # ścieżki, dla których wczytano estymatory masek
+    chunk: int
+    sr: int
+    device: str
+    bf16: bool
+
+
+def _cpu_bf16() -> bool:
+    """bf16 przyspiesza CPU tylko ze sprzętową obsługą (AMX / AVX512-BF16); emulowane jest wolniejsze."""
+    import torch
+    try:
+        return bool(torch.cpu._is_amx_tile_supported() or torch.cpu._is_avx512_bf16_supported())
+    except AttributeError:
+        return False
+
+
+def _roformer(filename: str, wanted: Tuple[str, ...]) -> _Roformer:
+    """Model z estymatorami masek tylko dla `wanted`: każda z 6 ścieżek to ~100 MB wag, a wspólny
+    transformer ma ~105 MB, więc dla samego basu w pamięci zostaje ~0,2 GB zamiast 0,7 GB."""
+    loaded = _separators.get(filename)
+    if loaded and set(wanted) <= set(loaded.stems):
+        return loaded
+    _separators.pop(filename, None)
+    import torch
+    from audio_separator.separator import Separator
+    from audio_separator.separator.roformer.roformer_loader import RoformerLoader
+    _ensure_ffmpeg()
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+    if not (MODEL_DIR / filename).exists():
+        log.info("  Pobieram model %s (~700 MB, tylko za pierwszym razem)", filename)
+    files = Separator(model_file_dir=str(MODEL_DIR), output_dir=tempfile.gettempdir(),
+                      log_level=logging.WARNING, info_only=True)
+    _, _, _, path, config_name = files.download_model_files(filename)
+    config = files.load_model_data_from_yaml(config_name)
+    all_stems = [s.lower() for s in config["training"]["instruments"]]
+    order = tuple(s for s in all_stems if s in wanted)
+
+    net = RoformerLoader()._create_bs_roformer({**config["model"], "num_stems": len(order)})
+    weights = torch.load(path, map_location="cpu", weights_only=True, mmap=True)
+    weights = weights.get("state_dict", weights.get("model", weights))
+    keep = {}
+    for key, value in weights.items():
+        head, _, rest = key.partition(".")
+        if head == "mask_estimators":
+            index, _, rest = rest.partition(".")
+            if all_stems[int(index)] not in order:
+                continue
+            key = f"mask_estimators.{order.index(all_stems[int(index)])}.{rest}"
+        keep[key] = value
+    net.load_state_dict(keep)
+    device = torch_device()
+    net.to(device).eval()
+    _separators[filename] = _Roformer(
+        net, order, chunk=int(config["model"]["stft_hop_length"]) * (int(config["inference"]["dim_t"]) - 1),
+        sr=int(config["audio"]["sample_rate"]), device=device, bf16=device == "cpu" and _cpu_bf16())
     return _separators[filename]
 
 
-def _separate_roformer(path: Path, filename: str, progress):
-    import soundfile as sf
-    sep, out_dir = _roformer(filename)
-    patched = _patch_progress(progress)
-    try:
-        files = sep.separate(str(path))
-    finally:
-        patched()
-    stems, sr = {}, 0
-    for f in files:
-        f = Path(f) if Path(f).is_absolute() else out_dir / f
-        name = f.stem.rsplit("(", 1)[1].split(")")[0].lower()  # input_(bass)_BS-Roformer-SW
-        wav, sr = sf.read(str(f), dtype="float32", always_2d=True)
-        stems[name] = wav.T
-        f.unlink(missing_ok=True)
+def _chunk_starts(length: int, chunk: int, step: int):
+    """Początki fragmentów co `step`; ostatni dosunięty do końca, żeby nie liczyć ciszy."""
+    if length <= chunk:
+        return [0]
+    n = math.ceil((length - chunk) / step)
+    return [round(i * (length - chunk) / n) for i in range(n + 1)]
+
+
+def _run_roformer(m: _Roformer, mix: np.ndarray, progress) -> np.ndarray:
+    """[2, próbki] -> [ścieżki, 2, próbki]. Fragmenty nachodzą na siebie tylko o ROFORMER_FADE
+    (audio-separator liczył każdą próbkę dwa razy: połowa czasu bez słyszalnego zysku)."""
+    import torch
+    fade = int(ROFORMER_FADE * m.sr)
+    n = mix.shape[1]
+    starts = _chunk_starts(n, m.chunk, m.chunk - fade)
+    out = np.zeros((len(m.stems), 2, n), np.float32)
+    weight = np.zeros(n, np.float32)
+    window = np.minimum(1.0, (np.arange(m.chunk) + 1) / fade)
+    window = np.minimum(window, window[::-1]).astype(np.float32)
+    with torch.inference_mode():
+        for i, start in enumerate(starts):
+            part = mix[:, start:start + m.chunk]
+            size = part.shape[1]
+            part = np.pad(part, ((0, 0), (0, m.chunk - size)))
+            with torch.autocast("cpu", dtype=torch.bfloat16) if m.bf16 else nullcontext():
+                est = m.net(torch.from_numpy(part).to(m.device)[None])[0]
+            est = est.float().cpu().numpy().reshape(len(m.stems), 2, -1)[..., :size]
+            out[..., start:start + size] += est * window[:size]
+            weight[start:start + size] += window[:size]
+            if progress:
+                progress((i + 1) / len(starts))
+    return out / weight
+
+
+def _separate_roformer(path: Path, filename: str, progress, target: Optional[str]):
+    """Z `target` liczy tylko tę ścieżkę, a podkład to miks minus ona (nic z miksu nie ginie)."""
+    wanted = ROFORMER_PARTS[target] if target else ("bass", "drums", "other", "vocals", "guitar", "piano")
+    m = _roformer(filename, wanted)
+    mix = _load_audio(path, m.sr)
+    gain = min(1.0, ROFORMER_PEAK / (float(np.max(np.abs(mix))) + 1e-9))
+    est = _run_roformer(m, mix * gain, progress) / gain
+    stems = dict(zip(m.stems, est))
+    if target:
+        found = sum(stems[k] for k in wanted)
+        return m.sr, {target: found, "rest": mix - found}
     # gitara i fortepian to dla nas „inne” — zachowujemy układ 4 ścieżek jak w Demucs
-    other = sum(stems.pop(k) for k in ("other", "guitar", "piano") if k in stems)
-    return sr, {"bass": stems["bass"], "drums": stems["drums"], "other": other, "vocals": stems["vocals"]}
+    return m.sr, {"bass": stems["bass"], "drums": stems["drums"], "vocals": stems["vocals"],
+                  "other": stems["other"] + stems["guitar"] + stems["piano"]}
 
 
-def _patch_progress(progress):
-    """Podpina postęp pod pętlę fragmentów audio-separatora (iteruje przez tqdm).
-    To szczegół wewnętrzny biblioteki — gdy się zmieni, tracimy tylko pasek, nie separację."""
-    if not progress:
-        return lambda: None
-    try:
-        import audio_separator.separator.architectures.mdxc_separator as mdxc
-    except ImportError:
-        return lambda: None
-    original = mdxc.tqdm
-
-    def counting(iterable, *args, **kwargs):
-        items = list(iterable)
-        for i, item in enumerate(items):
-            yield item
-            progress((i + 1) / max(len(items), 1))
-
-    mdxc.tqdm = counting
-
-    def restore():
-        mdxc.tqdm = original
-    return restore
+def _load_audio(path: Path, sr: int) -> np.ndarray:
+    """Dowolny plik -> stereo float32 [2, próbki] w `sr`."""
+    import librosa
+    y, _ = librosa.load(str(path), sr=sr, mono=False)
+    y = np.atleast_2d(y)
+    return np.ascontiguousarray(np.repeat(y, 2, axis=0) if len(y) == 1 else y[:2], dtype=np.float32)
 
 
 # ────────────────────────────────────────────────
@@ -207,15 +282,19 @@ def two_stems(stems: Dict[str, np.ndarray], target: str):
 LOST_BASS_RATIO = 0.15  # RMS basu / RMS miksu; udane separacje ~0.5, nieudane 0.003–0.08
 
 
+def bass_lost(stems: Dict[str, np.ndarray]) -> bool:
+    rms = lambda x: float(np.sqrt(np.mean(np.square(x)))) + 1e-9
+    return rms(stems["bass"]) / rms(sum(stems.values())) < LOST_BASS_RATIO
+
+
 def bass_for_transcription(stems: Dict[str, np.ndarray], sr: int):
     """Sygnał do transkrypcji basu. Gdy separacja „zgubi” bas (htdemucs wrzucił go do
     `other` w 3/19 utworów Slakh), bierzemy dolnoprzepustową sumę bas+other —
     bez perkusji i wokalu linia basu zwykle jest tam najniższym głosem.
     Zwraca (audio, czy_użyto_awaryjnego_źródła)."""
     from scipy.signal import butter, sosfiltfilt
-    rms = lambda x: float(np.sqrt(np.mean(np.square(x)))) + 1e-9
     bass = stems["bass"]
-    if rms(bass) / rms(sum(stems.values())) >= LOST_BASS_RATIO:
+    if not bass_lost(stems) or "other" not in stems:
         return bass, False
     log.warning("  Separacja prawie nie wydzieliła basu — transkrybuję dolne pasmo bas+other")
     sos = butter(4, 500, fs=sr, output="sos")

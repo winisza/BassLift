@@ -395,6 +395,9 @@
   .t-fret { fill: var(--text); font-family: var(--sans); font-weight: 600; }
   .t-fret.t-out, .t-cont.t-out { fill: var(--red); }
   .t-hdr { fill: var(--text2); font-family: var(--sans); font-style: italic; }
+  .s-dead { stroke: var(--text); stroke-width: 1.6; }
+  .t-mark { fill: var(--text2); font-family: var(--sans); font-style: italic; }
+  .t-slide { stroke: var(--text2); stroke-width: 1.4; stroke-linecap: round; }
   .t-clef { fill: var(--text3); font-family: var(--sans); font-weight: 700; }
   .t-name { fill: var(--text3); font-family: var(--mono); }
   .t-num { fill: var(--text3); font-family: var(--mono); }
@@ -420,6 +423,7 @@
   .p-cursor { stroke: var(--play); stroke-width: 2; stroke-linecap: round; }
   .p-loop { fill: var(--accent); opacity: 0.13; }
   .t-fret.playing, .t-cont.playing, .s-head.playing { fill: var(--play); }
+  .s-dead.playing { stroke: var(--play); }
 
   /* Upuszczanie pliku na całe okno */
   .drop-overlay { display: none; position: fixed; inset: 0; z-index: 10; align-items: center; justify-content: center; background: var(--bg); opacity: 0.94; font-size: var(--f-title); pointer-events: none; }
@@ -683,10 +687,11 @@ terminal: python run.py</div>
               <span class="hint ends"><span data-i18n="set_threshold_low">więcej nut</span><span data-i18n="set_threshold_high">tylko pewne</span></span>
             </label>
             <label class="field">
-              <span class="field-label" data-i18n="set_engine">Rozpoznawanie wysokości</span>
+              <span class="field-label" data-i18n="set_engine">Rozpoznawanie nut</span>
               <select id="transcriptionEngine">
-                <option value="crepe" data-i18n="engine_crepe">Celne (CREPE)</option>
-                <option value="pyin" data-i18n="engine_pyin">Szybkie (pyin)</option>
+                <option value="bassnet" data-i18n="engine_bassnet">BassNet (zalecane)</option>
+                <option value="crepe" data-i18n="engine_crepe">CREPE (wolne)</option>
+                <option value="pyin" data-i18n="engine_pyin">pyin</option>
               </select>
               <span class="hint" id="engineHint" style="display:block" data-i18n="engine_hint">Zmiana wymaga ponownej analizy basu</span>
             </label>
@@ -934,9 +939,10 @@ const I18N = {
     quant_16: '1/16 (szesnastki)',
     quant_16t: '1/16T (triole szesnastkowe)',
     grid_used: 'Dla tego utworu wybrano {x}',
-    set_engine: 'Rozpoznawanie wysokości',
-    engine_pyin: 'Szybkie (pyin)',
-    engine_crepe: 'Celne (CREPE)',
+    set_engine: 'Rozpoznawanie nut',
+    engine_bassnet: 'BassNet (zalecane)',
+    engine_pyin: 'pyin',
+    engine_crepe: 'CREPE (wolne)',
     engine_hint: 'Zmiana wymaga ponownej analizy basu',
     set_stem: 'Co wydzielić',
     stem_vocals: 'Wokal i instrumental',
@@ -1083,9 +1089,10 @@ const I18N = {
     quant_16: '1/16 (sixteenth notes)',
     quant_16t: '1/16T (sixteenth triplets)',
     grid_used: '{x} was chosen for this song',
-    set_engine: 'Pitch tracking',
-    engine_pyin: 'Fast (pyin)',
-    engine_crepe: 'Accurate (CREPE)',
+    set_engine: 'Note detection',
+    engine_bassnet: 'BassNet (recommended)',
+    engine_pyin: 'pyin',
+    engine_crepe: 'CREPE (slow)',
     engine_hint: 'Changing it analyses the bass again',
     set_stem: 'What to extract',
     stem_vocals: 'Vocals and instrumental',
@@ -1417,13 +1424,12 @@ function checkRunnable() {
 
 // Persist transcription engine selection
 $('transcriptionEngine').addEventListener('change', e => {
-  try { localStorage.setItem('basslift_engine', e.target.value); } catch {}
+  try { localStorage.setItem('basslift_detector', e.target.value); } catch {}
 });
 try {
-  const savedEngine = localStorage.getItem('basslift_engine');
-  if (savedEngine === 'pyin' || savedEngine === 'crepe') {
-    $('transcriptionEngine').value = savedEngine;
-  }
+  // nowy klucz: „crepe” zapisane przed BassNet było ustawieniem domyślnym, a nie wyborem
+  const savedEngine = localStorage.getItem('basslift_detector');
+  if ([...$('transcriptionEngine').options].some(o => o.value === savedEngine)) $('transcriptionEngine').value = savedEngine;
 } catch {}
 
 // Steps
@@ -2428,7 +2434,10 @@ function scoreSvg(d, width, view) {
         const y = y0 + it.y;
         for (let ls = 16; ls >= it.step; ls -= 2) ledger(x, y0 + yStep(ls));   // linie dodane pod
         for (let ls = 28; ls <= it.step; ls += 2) ledger(x, y0 + yStep(ls));   // i nad pięciolinią
-        out.push(`<path class="s-head" data-n="${it.i}" fill-rule="evenodd" d="${headPath(it.kind, x, y)}"/>`);
+        const r = L * 0.42;   // martwa nuta: główka „x”
+        out.push(d.notes[it.i].mark === 'x'
+          ? `<path class="s-head s-dead" data-n="${it.i}" d="M${f(x - r)} ${f(y - r)}L${f(x + r)} ${f(y + r)}M${f(x - r)} ${f(y + r)}L${f(x + r)} ${f(y - r)}"/>`
+          : `<path class="s-head" data-n="${it.i}" fill-rule="evenodd" d="${headPath(it.kind, x, y)}"/>`);
         if (it.acc != null) out.push(accGlyph(it.acc, x - L * 1.45, y));
         dots(x + L * 1.05, it.step % 2 === 0 ? y - L / 2 : y, it.dots);  // kropka na linii idzie do pola wyżej
         if (it.kind !== 'whole') {
@@ -2494,12 +2503,21 @@ function scoreSvg(d, width, view) {
       for (const n of items) {
         if (!n.note) continue;
         // nuta trzymana z poprzedniego taktu: próg w nawiasie; poza zakresem stroju: „?” na skrajnej strunie
-        const unk = n.fret == null, fr = unk ? '?' : n.fret;
+        // martwa nuta: x; flażolet: próg w nawiasie kątowym
+        const mark = n.cont ? '' : n.mark, unk = n.fret == null;
+        const fr = unk ? '?' : mark === 'x' ? 'x' : mark === '*' ? `‹${n.fret}›` : n.fret;
         const x = f(xOf(n.pos)), y = f(y0 + n.string * S), txt = n.cont ? `(${fr})` : String(fr);
         const size = n.cont ? fretSize * 0.8 : fretSize, kw = size * 0.62 * txt.length + rem * 0.3;
         const tip = unk ? `<title>${esc(t('out_title').replace('{x}', pitchName(n.pitch)))}</title>` : '';
         out.push(`<rect class="t-knock" x="${f(x - kw / 2)}" y="${f(y - S * 0.42)}" width="${f(kw)}" height="${f(S * 0.84)}"/>`,
                  `<text class="${n.cont ? 't-cont' : 't-fret'}${unk ? ' t-out' : ''}" data-n="${n.i}" x="${x}" y="${y}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${txt}${tip}</text>`);
+        // hammer-on / pull-off: litera nad struną, slide: kreska przed progiem
+        if (mark === 'h' || mark === 'p') out.push(
+          `<text class="t-mark" x="${f(x - g.sw * 0.5)}" y="${f(y - S * 0.62)}" font-size="${f(rem * 0.68)}" text-anchor="middle" dominant-baseline="central">${mark}</text>`);
+        else if (mark === '/' || mark === '\\') {
+          const dy = (mark === '/' ? 1 : -1) * S * 0.26, x2 = x - kw / 2, x1 = x2 - rem * 0.5;
+          out.push(`<line class="t-slide" x1="${f(x1)}" y1="${f(y + dy)}" x2="${f(x2)}" y2="${f(y - dy)}"/>`);
+        }
       }
       if (tabRhythm) out.push(...rhythmMarks(items, xOf, yEnd + rem * 0.75, rem * 2.0, rem, f));
     });

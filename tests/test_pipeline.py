@@ -263,10 +263,10 @@ def test_musicxml_is_written_for_bass_with_key():
 
 def test_tab_data_five_strings_and_notes_outside_the_tuning():
     g = make_grid(offset=0.0)
-    q = rhythm.quantize([note(0.0, 0.2, 24), note(0.5, 0.7, 26), note(1.0, 1.2, 43)], g, "16")  # C1 D1 G2
+    q = rhythm.quantize([note(0.0, 0.2, 24), note(0.5, 0.7, 26), note(1.0, 1.2, 44)], g, "16")  # C1 D1 G#2
     d = notation.tab_data(q, g, ["E", "A", "D", "G"], "16")
     # w standardzie C1 i D1 nie da się zagrać: zostają (nuty, odtwarzacz), w TAB bez progu na strunie E
-    assert [(n["string"], n["fret"], n["out"]) for n in d["notes"]] == [(3, None, "low"), (3, None, "low"), (0, 0, None)]
+    assert [(n["string"], n["fret"], n["out"]) for n in d["notes"]] == [(3, None, "low"), (3, None, "low"), (0, 1, None)]
     assert d["out_of_range"] == 2 and all("staff" in n for n in d["notes"])
     d5 = notation.tab_data(q, g, ["B", "E", "A", "D", "G"], "16")
     assert d5["strings"] == ["G", "D", "A", "E", "B"] and d5["out_of_range"] == 0

@@ -33,7 +33,7 @@ MAKE_WAV = r"""
   new Int16Array(buf, 44).set(pcm);
   const dt = new DataTransfer(); dt.items.add(new File([buf], 'smoketest.wav', { type: 'audio/wav' }));
   const inp = document.getElementById('fileInput'); inp.files = dt.files; inp.dispatchEvent(new Event('change'));
-  document.getElementById('transcriptionEngine').value = 'crepe';
+  document.getElementById('transcriptionEngine').value = 'bassnet';
   document.getElementById('runBtn').click();
   return 'started';
 })()
