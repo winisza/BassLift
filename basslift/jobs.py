@@ -335,8 +335,7 @@ def _separate(p: Dict, report, target: str):
         return separation.separate(p["src"], model, progress=lambda f: report("separation", f),
                                    target=target)
     except Exception as e:  # demucs.api.LoadAudioError, brak modelu itp.
-        hint = " (m4a/aac wymaga zainstalowanego ffmpeg)" if p["src"].suffix in {".m4a", ".aac"} else ""
-        raise RuntimeError(f"Separacja nie przetworzyła pliku{hint}: {e}") from e
+        raise RuntimeError(f"Separacja nie przetworzyła pliku: {e}") from e
 
 
 ALLOWED_MODELS = {"bs_roformer_sw", "htdemucs", "htdemucs_ft", "mdx_extra"}

@@ -11,6 +11,10 @@ Ideas under consideration (no commitments):
 
 - Web UI hosted version (no local backend needed)
 
+## [0.6.0] - 2026-12-31
+
+BassNet, a note detector made for this app: note F1 on full mixes 0.71 → 0.92, on a real electric bass 0.76 → 0.96, in less than half the time on a CPU. Steadier bar lines, triplets and sixteenths in one song, fingering that follows the hand, playing techniques in the tab, and an interface reorganised around the song.
+
 ### Added
 
 - **BassNet**, a small network made for this app (2 M parameters, 4 MB, CPU), is the new default note detector. It gives pitch, note starts and playing technique in one pass and replaces CREPE plus onset detection. Note F1: full mixes 0.71 → 0.92 (BabySlakh), real electric bass 0.76 → 0.96 (IDMT), real jazz recordings 0.70 → 0.92 (FiloBass)
@@ -24,7 +28,7 @@ Ideas under consideration (no commitments):
 - **Rhythm grid *Auto*** picks 1/16, 1/8T or 1/16T for every beat instead of one grid per song; the result shows `1/16 + 1/8T` when both occur
 - **Fingering** follows the hand position, so lines in the middle of the neck no longer jump to open strings: same string and fret as a human player in 86 % of notes (was 66 %)
 - **BS-RoFormer is about twice as fast** and needs 1 GB less memory with the same quality: it computes only the stem that is needed, chunks overlap by 1 s instead of half, and CPUs with bf16 support use it. A whole extraction of one minute of music on 4 CPU cores takes 80 s instead of 208 s. The backing track is now exactly the mix minus the bass
-- The recording's tuning is measured before note detection, so detuned recordings are no longer rounded to the wrong semitone
+- The recording's tuning is measured before note detection, so detuned recordings are no longer rounded to the wrong semitone. The correction is kept only when it makes the detector surer of the pitches, because evenly repeated identical notes (programmed bass) can look detuned
 - **Interface reorganised around the song.** The sidebar is only the library and *New song*; choosing a file, progress and the result are separate screens in the main area, and starting a new song keeps the current result (*Back to the result*)
 - Tuning, rhythm grid, note detection and pitch tracking moved to a *Tuning and notation* panel next to the score, with the tuning drawn as strings in tab order. The separation model is chosen only for a new file, where it has an effect
 - One bottom bar: player plus a metronome menu, which also holds the click that follows the song
@@ -40,6 +44,12 @@ Ideas under consideration (no commitments):
 - The empty *Vocals + Instrumental* screen no longer promises a tab and MIDI
 - Dropping a file while a job was running could enable the run button
 - A failed job no longer takes away the previous result
+- M4A and AAC files work again. With librosa 1.0 or newer, which new installations get, both separation models rejected them; the bundled ffmpeg now decodes them first
+- An *h* or *p* over the first note of a line no longer covers the bar number
+
+### Upgrading
+
+- Songs already in the library keep their notes from CREPE. To get the better ones, open the song and set *Note detection* to BassNet; no new separation is needed
 
 ## [0.5.0] - 2026-12-25
 
@@ -190,7 +200,8 @@ Major update: neural transcription engine (CREPE) alongside librosa pyin, one-cl
 - **Audio kept playing after tab switch / new extraction** — players were hidden via class removal but the underlying `<audio>` was never paused. Introduced `stopAllAudio()` and called it from: Run button handler, `applyMode()` (tab switch), and `fileRemove` handler
 - **Two players could play simultaneously** — added `play` listeners on every `<audio>` that pause all others on start, so a new player always stops the previous one
 
-[Unreleased]: https://github.com/winisza/BassLift/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/winisza/BassLift/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/winisza/BassLift/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/winisza/BassLift/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/winisza/BassLift/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/winisza/BassLift/compare/v0.2.0...v0.3.0
