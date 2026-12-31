@@ -89,7 +89,7 @@ def _beat_this(mix, sr) -> Dict:
 # Beaty z aktywacji: jedno ciągłe metrum dla całego utworu
 # ────────────────────────────────────────────────
 BEAT_FPS = 50
-METERS = (4, 3, 5, 7)
+METERS = (4, 3, 5, 7, 2, 6)       # 2 i 6 tylko jako sygnał, że sieć liczy półnuty albo triole
 BEAT_PERIODS = np.arange(13, 56)   # klatki na beat: 230..55 BPM
 TEMPO_CHANGE_COST = 300.0          # kara za względną zmianę tempa między beatami
 TEMPO_JITTER_COST = 1.0
@@ -98,19 +98,36 @@ TEMPO_PRIOR = (0.3, 26.0, 0.6)     # waga, typowy okres (115 BPM), szerokość w
 
 def beats_from_activations(act: Dict):
     """-> (beaty, pierwsze miary). Wybieranie samych szczytów gubiło albo dodawało pojedyncze beaty, a wtedy
-    wszystkie dalsze kreski taktowe stały w złym miejscu (Slakh: 57 % kresek na miejscu, tu 87 %).
+    wszystkie dalsze kreski taktowe stały w złym miejscu (63 utwory Slakha: F kresek 0,50, tu 0,86).
     Zamiast tego szukamy najlepszej ścieżki beat po beacie: równe tempo, stała liczba beatów w takcie."""
     if "beats" in act:
         return act["beats"], act["downbeats"]
     if len(act["beat"]) < 4 * BEAT_PERIODS[-1] or np.max(act["beat"]) < 0:
         return np.zeros(0), np.zeros(0)
-    # metrum z najwyżej 90 s ze środka utworu (starcza, a liczenie wszystkich na całości trwałoby 4× dłużej)
+    # metrum z najwyżej 90 s ze środka utworu (starcza, a liczenie wszystkich na całości trwałoby dłużej)
     skip = max(0, len(act["beat"]) - 90 * BEAT_FPS) // 2
     middle = slice(skip, len(act["beat"]) - skip)
-    meter = max(METERS, key=lambda bpb: _bar_path(act["beat"][middle], act["down"][middle], bpb)[0])
+    paths = {bpb: _bar_path(act["beat"][middle], act["down"][middle], bpb) for bpb in METERS}
+    ranking = sorted(paths, key=lambda bpb: -paths[bpb][0])
+    meter = ranking[0]
+    bpm = 60 * BEAT_FPS / float(np.median(np.diff(paths[meter][1])))
+    halves, triplets = meter == 2 and bpm < 90, meter == 6 and bpm > 140
+    if meter in (2, 6) and not (halves or triplets):   # „raz” co pół taktu, dwa takty 3/4: zwykłe metrum
+        meter = next(m for m in ranking if m not in (2, 6))
     _, frames, count = _bar_path(act["beat"], act["down"], meter)
     times = _refine_beats(frames, act["beat"])
-    return times, times[count == 0]
+    down = times[count == 0]
+    if halves:                       # sieć liczy półnuty: 2/4 @ 68 to 4/4 @ 136
+        times = _subdivide(times, 2)
+    elif triplets and len(down) > 1:  # shuffle: 6 „beatów” w takcie to triole w 4/4
+        times = _subdivide(down, 4)
+    return times, down
+
+
+def _subdivide(times, parts: int):
+    """Równy podział każdego odstępu między kolejnymi czasami na `parts` części."""
+    k = np.arange((len(times) - 1) * parts + 1) / parts
+    return _interp(k, np.arange(len(times), dtype=float), times)
 
 
 def _bar_path(beat, down, bpb: int):

@@ -169,12 +169,13 @@ def predict_bassnet(y: np.ndarray, sr: int, progress: Progress = None) -> Dict[s
         y16 = np.interp(np.arange(n) * rate, np.arange(len(y16)), y16).astype(np.float32)
     pred = bassnet.predict(y16, progress=progress)
     return {"pitch": pred["pitch"].astype(np.float16), "onset": pred["onset"].astype(np.float16),
-            "tech": pred["tech"].astype(np.float16), "tuning": tuning, "rate": rate}
+            "tech": pred["tech"].astype(np.float16), "level": pred["level"].astype(np.float16),
+            "tuning": tuning, "rate": rate}
 
 
 def notes_bassnet(pred: Dict[str, np.ndarray], threshold: float, rms_t: np.ndarray, rms: np.ndarray) -> List[Dict]:
     from . import bassnet
-    found = bassnet.decode({k: pred[k].astype(np.float32) for k in ("pitch", "onset", "tech")}, threshold)
+    found = bassnet.decode({k: pred[k].astype(np.float32) for k in ("pitch", "onset", "tech", "level")}, threshold)
     least = float(np.interp(threshold, BASSNET_ONSET, BASSNET_CONFIDENCE))
     loud_ref = np.percentile(rms, 98) + 1e-9
     out = []

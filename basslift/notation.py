@@ -76,7 +76,7 @@ def tuning_info(tuning_list: List[str]) -> Dict:
 
 
 # Palcowanie: ręka leży na progach H..H+3 (rozciągnięcie do H+4 kosztuje). Wagi sprawdzone na 17 liniach
-# z palcowaniem basisty (IDMT): struna i próg jak u człowieka w 87 % nut; samo minimalizowanie ruchu między
+# z palcowaniem basisty (IDMT): struna i próg jak u człowieka w 86 % nut; samo minimalizowanie ruchu między
 # nutami dawało 66 %, bo pusta struna wydawała się darmowa także w środku gryfu.
 HAND_SPAN, HAND_MAX = 3, 16
 HARMONIC_FRETS = {12: 12, 19: 7, 24: 5}    # półtony nad pustą struną -> próg flażoletu
@@ -211,9 +211,28 @@ def technique_mark(tech: Optional[str], fret, prev_fret) -> str:
     return {"dead": "x", "harmonic": "*"}.get(tech, "")
 
 
+LEGATO_REACH = {"legato": 4, "slide": 12}    # półtony — dalej hammer-on ani slide nie sięga
+
+
+def playable_techs(notes: List[Dict]) -> List[Optional[str]]:
+    """Techniki, które da się zagrać: hammer-on, pull-off i slide wychodzą z poprzedniej, jeszcze brzmiącej
+    nuty innej wysokości w zasięgu ręki. Pozostałe to pomyłki rozpoznawania -> zwykła nuta."""
+    out, prev = [], None
+    for n in notes:
+        tech = n.get("tech")
+        if tech in LEGATO_REACH:
+            ok = prev is not None and prev.get("tech") != "dead" and n["start"] - prev["end"] < 0.15 \
+                and 0 < abs(n["pitch"] - prev["pitch"]) <= LEGATO_REACH[tech]
+            tech = tech if ok else None
+        out.append(tech)
+        prev = n
+    return out
+
+
 def note_fingering(notes: List[Dict], open_pitches: List[int]):
-    """Palcowanie nut z technikami; martwa nuta (x) bierze strunę od sąsiedniej nuty."""
-    return fingering([n["pitch"] for n in notes], open_pitches, [n.get("tech") for n in notes])
+    """Nuty z grywalną techniką i ich palcowanie: pary (nuta, pozycja)."""
+    notes = [{**n, "tech": tech} for n, tech in zip(notes, playable_techs(notes))]
+    return list(zip(notes, fingering([n["pitch"] for n in notes], open_pitches, [n["tech"] for n in notes])))
 
 
 # ────────────────────────────────────────────────
@@ -233,7 +252,7 @@ def generate_tab(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
 
     cells: Dict[Tuple[int, int], Tuple[int, object]] = {}   # (beat od początku, kolumna)
     outside, prev_fret = 0, None
-    for n, pos in zip(notes, note_fingering(notes, open_)):
+    for n, pos in note_fingering(notes, open_):
         if pos:
             mark, fret = technique_mark(n.get("tech"), pos[1], prev_fret), pos[1]
             pos = (pos[0], "x" if mark == "x" else f"{fret}*" if mark == "*" else
@@ -296,7 +315,7 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     key = estimate_key([{**n, "pitch": n["pitch"] + shift} for n in notes])
     concert_key = estimate_key(notes) if shift else key
     placed, occupied, prev_fret = [], {}, None
-    for n, pos in zip(notes, note_fingering(notes, open_)):
+    for n, pos in note_fingering(notes, open_):
         # poza zakresem stroju: zostaje w nutach i odtwarzaczu, w TAB „?” na skrajnej strunie
         out = None if pos else ("low" if n["pitch"] < min(open_) else "high")
         string = len(open_) - 1 - pos[0] if pos else (len(open_) - 1 if out == "low" else 0)

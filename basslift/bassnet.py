@@ -204,13 +204,37 @@ def predict(y16: np.ndarray, net: Optional[BassNet] = None, progress: Progress =
             tech.append(torch.softmax(k[0, cut], -1).numpy())
             if progress:
                 progress(b / total)
-    return {"pitch": np.concatenate(pitch), "onset": np.concatenate(onset), "tech": np.concatenate(tech)}
+    return {"pitch": np.concatenate(pitch), "onset": np.concatenate(onset), "tech": np.concatenate(tech),
+            "level": _level(y, total)}
+
+
+def _level(y: np.ndarray, total: int) -> np.ndarray:
+    """Głośność co 10 ms (okno 20 ms) w dB względem głośnych fragmentów nagrania."""
+    power = np.pad(np.square(y, dtype=np.float64), (HOP, 2 * HOP))
+    csum = np.concatenate([[0.0], np.cumsum(power)])
+    at = np.arange(total) * HOP
+    db = 10 * np.log10((csum[np.minimum(at + 2 * HOP, len(csum) - 1)] - csum[np.minimum(at, len(csum) - 1)]) / (2 * HOP) + 1e-9)
+    return (db - np.percentile(db, 95)).astype(np.float32)
 
 
 # ────────────────────────────────────────────────
 # Dekodowanie: najlepsza ścieżka po stanach (wysokość albo cisza)
 # ────────────────────────────────────────────────
-CLEAR_PITCH = 0.5      # średnie P(wysokość) w nucie, od którego nie może być martwa
+DEAD_RISE_DB, DEAD_LEVEL_DB = 7.0, -15.0     # skok głośności w ataku; poziom względem głośnych miejsc
+
+
+def _is_dead(pred: Dict[str, np.ndarray], onset: np.ndarray, t: int) -> bool:
+    """Martwa nuta: atak bez wyraźnej wysokości. Sama etykieta techniki nie starcza — krótkie staccato ją
+    dostaje mimo wyraźnej wysokości, a prawdziwe martwe nuty (z resztką dźwięku) nie zawsze.
+    Musi też zrobić się głośniej: puszczenie struny brzmi podobnie, ale niczego nie uderza."""
+    pitch = float(np.exp(pred["pitch"][t + 2:t + 9, :-1]).mean(0).max()) if t + 3 < len(onset) else 1.0
+    tech = float(pred["tech"][max(0, t - 1):t + 2, DEAD].mean())
+    level = pred.get("level")
+    if level is not None:
+        after = float(level[t:t + 6].max())
+        if after - float(level[max(0, t - 4):t + 1].min()) < DEAD_RISE_DB or after < DEAD_LEVEL_DB:
+            return False
+    return (pitch < 0.5 and tech >= 0.3) or (pitch < 0.35 and onset[t] > 0.6)
 
 
 def decode(pred: Dict[str, np.ndarray], threshold: float = 0.5, change_cost: float = 8.0,
@@ -263,11 +287,10 @@ def decode(pred: Dict[str, np.ndarray], threshold: float = 0.5, change_cost: flo
         sub = float(np.clip(num / den, -0.5, 0.5)) if den > 1e-3 and peak[k] and k == a else 0.0
         w = slice(max(0, a - 1), a + 2)
         tech = pred["tech"][w].mean(0)
-        clear = float(np.exp(logp[a:b, p]).mean())
-        if clear >= CLEAR_PITCH:                # krótkie staccato brzmi jak martwa nuta, ale ma wysokość
-            tech = np.where(np.arange(len(tech)) == DEAD, 0.0, tech)
+        dead = starts[a] and (b - a) / FPS < 0.25 and _is_dead(pred, on, a)
+        tech = np.where(np.arange(len(tech)) == DEAD, float(dead), tech * (not dead))
         notes.append({"start": (a + sub) / FPS, "end": b / FPS, "pitch": int(p) + PITCH_LO,
-                      "onset": float(on[a]), "confidence": clear,
+                      "onset": float(on[a]), "confidence": float(np.exp(logp[a:b, p]).mean()),
                       "tech": int(np.argmax(tech)), "tech_p": tech})
     return _add_dead_notes(notes, pred, on, peak, threshold)
 
@@ -279,10 +302,9 @@ def _add_dead_notes(notes, pred, on, peak, threshold):
     starts = np.array([n["start"] for n in voiced])
     out = list(voiced)
     for t in np.flatnonzero(peak & (on > threshold)):
-        tech = pred["tech"][max(0, t - 1):t + 2].mean(0)
-        if tech[DEAD] < 0.5 or (len(starts) and np.min(np.abs(starts - t / FPS)) < 0.05):
+        if (len(starts) and np.min(np.abs(starts - t / FPS)) < 0.05) or not _is_dead(pred, on, int(t)):
             continue
         k = max(0, int(np.searchsorted(starts, t / FPS)) - 1)
         out.append({"start": t / FPS, "end": t / FPS + 0.06, "pitch": voiced[k]["pitch"] if voiced else 28,
-                    "onset": float(on[t]), "confidence": float(tech[DEAD]), "tech": DEAD, "tech_p": tech})
+                    "onset": float(on[t]), "confidence": 1.0, "tech": DEAD, "tech_p": np.eye(len(TECHS))[DEAD]})
     return sorted(out, key=lambda n: n["start"])

@@ -36,27 +36,37 @@ Code layout: `server.py` (HTTP), `basslift/` (`separation`, `rhythm`, `transcrib
 
 ## Accuracy
 
-Measured with `eval/evaluate.py` (mir_eval note F1: onset within ±50 ms and correct pitch), CREPE engine:
+Measured with `eval/evaluate.py` (mir_eval note F1: onset within ±50 ms and correct pitch, after snapping to the rhythm grid):
 
-| Data | v0.3.0¹ | now |
-|---|---|---|
-| Synthetic set (5 songs: offset start, 3/4, accelerando, detuned, funk 16ths), clean bass | 0.57 | **0.88** |
-| [BabySlakh](https://zenodo.org/records/4603870) (19 songs, 60 s each), full pipeline | 0.41 | **0.71** |
-| [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099) (17 lines played on a real bass), bass only | — | **0.76** |
-| Meter correct on BabySlakh | 79 % | **100 %** |
-| Tempo error on BabySlakh | 30 % | **2.5 %** |
+| Data | v0.3.0¹ | v0.5.0 (CREPE) | now (BassNet) |
+|---|---|---|---|
+| [BabySlakh](https://zenodo.org/records/4603870): 19 full mixes, 60 s each, **whole pipeline** | 0.41 | 0.71 | **0.92** |
+| [IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099): 17 lines on a real electric bass | — | 0.76 | **0.96** |
+| [FiloBass](https://zenodo.org/records/10069709): 13 real jazz recordings, double bass after separation, 60 s each | — | 0.70 | **0.92** |
+| Synthetic set: 5 songs (offset start, 3/4, accelerando, detuned, funk 16ths), clean bass | 0.57 | 0.88 | **1.00** |
+| BabySlakh with the clean bass stem (transcription alone) | — | 0.76 | **0.96** |
+| Same string and fret as the human player (IDMT, correct notes given) | — | 66 % | **86 %** |
+| Bar lines in the right place, 63 other Slakh songs² | — | 0.50 | **0.86** |
+
+None of these recordings were used to train BassNet; the FiloBass test players do not occur in its training data either. Decoder settings were chosen on separate validation songs, but some rules (dead notes, choosing 1/16 or 1/8T, the player's timing offset) were designed after looking at errors in BabySlakh and IDMT, so those two numbers may be slightly optimistic. FiloBass was not used that way.
 
 ¹ v0.3.0 code (htdemucs) with the CREPE `fmin` fix applied — without it the CREPE engine returned no notes at all.
+² F-measure of downbeats within ±70 ms; the songs were also used to tune the bar search. On the 19 BabySlakh excerpts it is 0.67 (was 0.63).
 
-Separation model comparison on BabySlakh (same transcription):
+**Techniques on a real bass** (IDMT): 26 of 28 dead notes found, with 9 extra `x` on 920 notes. On isolated notes slides are recognised in about 9 of 10, and notes with vibrato or bends get the right pitch. Natural harmonics are the weak point: only about a quarter are labelled, and their pitch is often wrong.
 
-| Separation | Note F1 | Time per minute of audio (M5 Pro) |
+**What still goes wrong:** two bass parts or chords at once (the tab has one voice), another low instrument that the separation leaves in the bass stem, bar lines after an inserted 2/4 bar or when the tracker takes beat 3 for beat 1, and tempo written at half or double value.
+
+**Time and memory**, 60 s of a full mix on 4 CPU cores with bf16 support (no GPU):
+
+| | v0.5.0 | now |
 |---|---|---|
-| htdemucs | 0.59 | ~4 s |
-| htdemucs_ft | 0.61 | ~15 s |
-| hdemucs_mmi | 0.58 | ~5 s |
-| **BS-RoFormer SW** (default) | **0.71** | ~23 s |
-| clean bass stem (upper bound) | 0.76 | — |
+| Separation (BS-RoFormer SW) | 149 s | **78 s** |
+| Note detection | 57 s | **0.7 s** |
+| Whole extraction | 208 s | **80 s** |
+| Peak memory | 3.0 GB | **1.95 GB** |
+
+BS-RoFormer SW gives much better results than Demucs (with the old CREPE transcription on BabySlakh: htdemucs 0.59, htdemucs_ft 0.61, BS-RoFormer 0.71); htdemucs is faster.
 
 To reproduce:
 
@@ -65,15 +75,16 @@ To reproduce:
 .venv/bin/python eval/make_synthetic.py
 .venv/bin/python eval/evaluate.py --dataset synthetic
 # download into eval/data/babyslakh_16k and eval/data/idmt_bass_single, then:
-.venv/bin/python eval/evaluate.py --dataset babyslakh --demucs-model bs_roformer_sw
-.venv/bin/python eval/diagnose.py --dataset idmt         # what causes the errors
+.venv/bin/python eval/evaluate.py --dataset babyslakh --dataset idmt
+.venv/bin/python eval/diagnose.py --dataset babyslakh    # what causes the errors
+.venv/bin/python eval/techniques.py                      # playing techniques, single notes
 ```
 
-Known weak spots from that diagnosis: bar lines are off by a beat or more in 6 of the 19 BabySlakh songs, *Auto* misses triplet feel (choose 1/8T by hand), and slap pops are often not detected.
+FiloBass and the technique set are prepared by the scripts in [train/](train/README.md).
 
 Unit tests: `.venv/bin/python -m pytest tests`.
 
-Memory: a full extraction peaks at ~1.9 GB RAM (BS-RoFormer + CREPE on Apple Silicon). Set `BASSLIFT_DEVICE=cpu` to force CPU for Demucs and CREPE.
+Set `BASSLIFT_DEVICE=cpu` to force CPU for separation and CREPE.
 
 ## Stack
 
@@ -84,7 +95,7 @@ Memory: a full extraction peaks at ~1.9 GB RAM (BS-RoFormer + CREPE on Apple Sil
 
 - Python 3.10+
 - ~4 GB RAM (CPU mode) or ~2 GB VRAM (GPU mode)
-- ~800 MB disk for model weights, downloaded on first use: BS-RoFormer SW ~700 MB (in `~/.cache/basslift/models`), Demucs ~80 MB, CREPE, beat_this
+- ~800 MB disk for model weights, downloaded on first use: BS-RoFormer SW ~700 MB (in `~/.cache/basslift/models`), Demucs ~80 MB, beat_this. BassNet (4 MB) is included
 - No system ffmpeg needed (a bundled binary from `imageio-ffmpeg` is used); m4a/aac input works
 - A modern browser (Chrome, Firefox, Edge, Safari)
 
@@ -191,11 +202,11 @@ Tunable parameters:
 
 | Setting | Default | Notes |
 |---|---|---|
-| Separation model | BS-RoFormer SW | `htdemucs` is ~6× faster but less accurate (note F1 0.59 vs 0.71 on BabySlakh); `htdemucs_ft` ~4× slower than htdemucs for +0.02 |
-| Transcription engine | CREPE | `pyin` is faster but much less accurate |
-| Detection threshold | 40 (out of 127) | Lower = more notes (incl. ghost notes), higher = only confident notes |
+| Separation model | BS-RoFormer SW | `htdemucs` is ~6× faster but less accurate (note F1 0.59 vs 0.71 on BabySlakh with CREPE); `htdemucs_ft` ~4× slower than htdemucs for +0.02 |
+| Note detection | BassNet | CREPE and `pyin` are the previous engines: slower and less accurate, kept for comparison |
+| Detection threshold | 40 (out of 127) | Lower = more notes, higher = only confident notes. 20–100 changes little; lower it when quiet notes are missing |
 | Tuning | Standard (E A D G) | Presets: Drop D, ½ step down, whole step down, Drop C, low B (B E A D), tenor (A D G C), 5-string (B E A D G), 5-string high C (E A D G C); or type your own notes per string (D, Eb, F#; H and Polish es/is accepted). Remembered |
-| Quantization | Auto | 1/16, or 1/8T when the song clearly swings; also manual 1/8, 1/8T, 1/16, 1/16T |
+| Quantization | Auto | 1/16, 1/8T or 1/16T chosen for every beat; also manual 1/8, 1/8T, 1/16, 1/16T |
 
 ### Vocals + Instrumental split
 
@@ -233,12 +244,11 @@ Any web page may call the API (CORS is open), except `/api/library*`: it holds y
 ## Limitations
 
 - Pitch detection is monophonic — chords on the bass won't be transcribed correctly.
-- Slap, pull-off, hammer-on, slides, and ghost notes aren't detected as techniques.
-- The meter comes from detected downbeats (x/4). 6/8 and 12/8 feels are written as 4/4 with triplets; odd meters depend on the beat tracker.
+- Slap thumb and pop are transcribed as notes but not labelled. Hammer-ons are marked only when the detector is sure, so some are missing.
+- The meter comes from detected downbeats (x/4). 6/8 and 12/8 feels are written as 4/4 with triplets; 3/4, 4/4, 5/4 and 7/4 are recognised, one meter per song.
 - Free-time playing (no steady pulse) will produce odd bar lines.
 - With htdemucs, some mixes get the bass assigned to other instruments; BassLift then falls back to the low band, which is less accurate. BS-RoFormer (default) did not show this on the test set.
-- The detection threshold is the most important knob. Start at 40 and adjust to taste.
-- CREPE's range starts at C1 (32.7 Hz), so the open low B (B0) of a 5-string or B-E-A-D tuning is out of its reach; notes from C1 up (fret 1 of the B string) are fine. `pyin` reaches B0 but is less accurate overall.
+- The CREPE engine starts at C1 (32.7 Hz) and can't hear the open low B; BassNet reaches B0.
 - The key is an estimate from the bass line alone; modal or chromatic lines can get a neighbouring key signature (the notes themselves are still right).
 
 ## License

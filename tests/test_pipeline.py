@@ -353,13 +353,20 @@ def test_fingering_stays_in_position_instead_of_open_strings():
 
 def test_techniques_in_tab():
     g = make_grid(offset=0.0)
-    line = [(0, 31, "normal"), (.5, 33, "legato"), (1, 33, "dead"), (1.5, 36, "slide"), (2, 57, "harmonic")]
+    line = [(0, 31, "normal"), (.5, 33, "legato"), (1, 36, "slide"), (1.5, 36, "dead"), (2, 57, "harmonic")]
     q = rhythm.quantize([{**note(b * .5, b * .5 + .2, p), "tech": k} for b, p, k in line], g, "16")
     d = notation.tab_data(q, g, list("EADG"), "16")["notes"]
-    assert [n["mark"] for n in d] == ["", "h", "x", "/", "*"]
+    assert [n["mark"] for n in d] == ["", "h", "/", "x", "*"]
     assert d[0]["string"] == d[1]["string"]                      # hammer-on na tej samej strunie
     assert (d[4]["string"], d[4]["fret"]) in {(1, 7), (2, 5), (1, 19)}   # flażolet: próg węzła
     assert "<notehead>x</notehead>" in notation.notes_to_musicxml(q, g)
+
+
+def test_unplayable_hammer_on_is_an_ordinary_note():
+    g = make_grid(offset=0.0)
+    q = rhythm.quantize([{**note(0, .24, 35), "tech": "normal"}, {**note(.25, .5, 40), "tech": "legato"}], g, "16")
+    first, second = notation.tab_data(q, g, list("EADG"), "16")["notes"]
+    assert second["mark"] == "" and (second["string"], second["fret"]) == (1, 2)   # struna D, a nie 7. próg A
 
 
 def test_bassnet_decoder_repeats_and_dead_notes():
