@@ -140,7 +140,7 @@ def load_npz(name, crop=None):
 # filobass: 13 prawdziwych nagrań jazzowych (kontrabas po separacji), basiści nieobecni w zbiorze uczącym
 DATASETS = {"synthetic": load_synthetic, "babyslakh": load_babyslakh, "idmt": load_idmt,
             "filobass": lambda: load_npz("filo_test"), "techniques": lambda: load_npz("synth_test")}
-CROPPED = {"babyslakh", "filobass"}   # długie utwory: liczymy fragment --crop
+CROPPED = {"babyslakh", "filo_test"}   # długie utwory: liczymy fragment --crop
 
 
 # ────────────────────────────────────────────────

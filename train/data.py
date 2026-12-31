@@ -1,5 +1,5 @@
 """Losowe wycinki do uczenia: transpozycja, odstrojenie, EQ, przecieki i dziury jak po separacji."""
-import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -27,8 +27,16 @@ class Songs:
 
 
 def load(path):
+    """Cały utwór. Obok npz powstaje raz kopia .npy: z niej crop() czyta z dysku tylko swój wycinek
+    (zbiór ma kilkanaście GB — czytanie całych plików zajmowało więcej czasu niż samo uczenie)."""
+    flat = path.with_suffix(".npy")
     d = np.load(path)
-    return d["bass"], (d["back"] if "back" in d.files else None), d["notes"]
+    if not flat.exists():
+        parts = [d["bass"]] + ([d["back"]] if "back" in d.files else [])
+        n = min(map(len, parts))
+        np.save(flat, np.stack([p[:n] for p in parts]))
+    x = np.load(flat, mmap_mode="r")
+    return x[0], (x[1] if len(x) > 1 else None), d["notes"]
 
 
 def crop(rng, songs: Songs, seconds: float):
@@ -55,7 +63,8 @@ def crop(rng, songs: Songs, seconds: float):
 
 
 def targets(notes, frames):
-    """-> pitch [T] (-1 = pomijane), onset [T] (miękki), tech [T] (-1 = pomijane), waga onsetu"""
+    """-> pitch [T] (-1 = pomijane), onset [T] (miękki), tech [T] (-1 = pomijane, -2 = technika nieznana,
+    ale nuta ma wysokość, więc nie jest martwa)"""
     pitch = np.full(frames, SIL, np.int64)
     onset = np.zeros(frames, np.float32)
     tech = np.full(frames, -1, np.int64)
@@ -74,8 +83,7 @@ def targets(notes, frames):
             for j in range(ia - 2, ia + 3):
                 if 0 <= j < frames:
                     onset[j] = max(onset[j], max(0.0, 1 - abs(j - a) / 1.6))
-                    if k >= 0:
-                        tech[j] = int(k)
+                    tech[j] = int(k) if k >= 0 else -2
     return pitch, onset, tech
 
 
@@ -127,6 +135,8 @@ class Crops(torch.utils.data.IterableDataset):
 
     def __iter__(self):
         info = torch.utils.data.get_worker_info()
+        if info and os.environ.get("LOADER_CORE"):       # osobny rdzeń: nie przeszkadza wątkom uczenia
+            os.sched_setaffinity(0, {int(os.environ["LOADER_CORE"])})
         torch.set_num_threads(1)
         s = [self.seed, info.id if info else 0]
         rng = np.random.default_rng(s)

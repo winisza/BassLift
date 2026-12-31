@@ -96,13 +96,17 @@ def library(name):
         if key is None or not f.exists() or r.get("trigger") == "release":
             continue
         k = note_number(key)
-        if 12 <= k <= 72 and "noise" not in str(f) and "rel" not in f.name:
-            out.add((k + LIB_SHIFT.get(name, 0), str(f)))
+        k += LIB_SHIFT.get(name, 0)
+        if LIB_LOWEST.get(name, 12) <= k <= 72 and "noise" not in str(f) and "rel" not in f.name:
+            out.add((k, str(f)))
     return sorted(out)
 
 
 # Karoryfer i SynthBass2 mapują próbki oktawę wyżej, niż brzmią (jak w nutach) — zmierzone f0
 LIB_SHIFT = {k: -12 for k in ("growly", "growly_stac", "linguine", "fetuccine", "spaghetti", "synth2")}
+
+# najniższe próbki tych bibliotek to przestrojone, luźne struny: brzmią 0,3–1,5 półtonu za wysoko
+LIB_LOWEST = {"fashion": 29, "growly_stac": 28}
 
 
 @lru_cache(400)
@@ -145,9 +149,9 @@ def render_samples(notes, name, n, rng):
             y[:int(.004 * SR)] *= np.linspace(0, 1, min(len(y), int(.004 * SR)))[:len(y[:int(.004 * SR)])]
             y *= .75
         if x.tech == DEAD:
-            m = min(len(y), int(rng.uniform(.03, .07) * SR))
-            y = y[:m] * np.exp(-np.arange(m) / (rng.uniform(.006, .016) * SR))
-            y = y + .15 * rng.normal(0, 1, m) * np.exp(-np.arange(m) / (.004 * SR))
+            m = min(len(y), int(rng.uniform(.03, .12) * SR))      # od suchego stuku po stuk z resztką wysokości
+            y = y[:m] * np.exp(-np.arange(m) / (rng.uniform(.006, .035) * SR))
+            y = y + rng.uniform(.03, .25) * rng.normal(0, 1, m) * np.exp(-np.arange(m) / (rng.uniform(.002, .008) * SR))
         if x.palm:
             y = lfilter([.12], [1, -.88], y) * np.exp(-np.arange(len(y)) / (.12 * SR)) * 1.5
         a = int(x.start * SR) - lead
@@ -180,7 +184,7 @@ def render_string(notes, tuning, n, rng):
         elif x.tech == DEAD:
             slappy = rng.random() < .5
             e.update(kind=sm.DEAD, amp=(.12 if slappy else .05) * x.vel, width=int(rng.integers(2, 6)),
-                     damp=rng.uniform(.02, .1), fret=max(x.fret, 2), pos=rng.uniform(.55, .85))
+                     damp=10 ** rng.uniform(-2.7, -1), fret=max(x.fret, 2), pos=rng.uniform(.55, .85))
         elif x.tech == HARMONIC:
             e.update(fret=0, touch=x.node, pos=rng.uniform(.82, .93))
         elif x.tech == LEGATO:
@@ -333,11 +337,11 @@ def tone(x, rng):
     return x / (np.max(np.abs(x)) + 1e-9)
 
 
-def make_song(seed, seconds=32.0, held_out=False):
+def make_song(seed, seconds=32.0, held_out=False, styles=None):
     rng = np.random.default_rng(seed)
-    notes, info = seq.make_line(rng, seconds)
+    notes, info = seq.make_line(rng, seconds, styles)
     if len(notes) < 4:
-        return make_song(seed + 10_000_019, seconds, held_out)
+        return make_song(seed + 10_000_019, seconds, held_out, styles)
     total = notes[-1].end + 1.0
     n = int(total * SR)
     slappy = info["style"] == "slap"
@@ -377,12 +381,12 @@ def make_song(seed, seconds=32.0, held_out=False):
 
 
 def _job(a):
-    seed, out, held = a
+    seed, out, held, styles = a
     f = Path(out) / f"{seed:07d}.npz"
     if f.exists():
         return 0
     try:
-        s = make_song(seed, held_out=held)
+        s = make_song(seed, held_out=held, styles=styles)
     except Exception as e:
         print("błąd", seed, repr(e), flush=True)
         return 0
@@ -397,10 +401,12 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--held-out", action="store_true", help="biblioteki spoza zbioru uczącego")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--styles", help="np. funk,slap — tylko te style")
     a = ap.parse_args()
+    styles = a.styles.split(",") if a.styles else None
     Path(a.out).mkdir(parents=True, exist_ok=True)
     with Pool(a.jobs) as p:
-        done = sum(p.imap_unordered(_job, [(a.seed * 100000 + i, a.out, a.held_out) for i in range(a.songs)]))
+        done = sum(p.imap_unordered(_job, [(a.seed * 100000 + i, a.out, a.held_out, styles) for i in range(a.songs)]))
     print(f"{done / 3600:.2f} h dźwięku")
 
 

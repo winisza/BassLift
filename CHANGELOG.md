@@ -9,11 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Ideas under consideration (no commitments):
 
-- Triplet quantization improvements for swing/jazz feel
 - Web UI hosted version (no local backend needed)
+
+### Added
+
+- **BassNet**, a small network made for this app (2 M parameters, 4 MB, CPU), is the new default note detector. It gives pitch, note starts and playing technique in one pass and replaces CREPE plus onset detection. Results: see *Accuracy* in the README
+- **Playing techniques in the tab**: dead notes (`x`), hammer-ons and pull-offs (`h`, `p`), slides (`/`, `\`), natural harmonics; dead notes also in the notation and MusicXML (x notehead). `tab_data` notes have `mark`
+- `train/`: everything needed to rebuild BassNet (physical string model, line generator, data preparation, training)
+- Evaluation sets: FiloBass (13 real double-bass recordings by players not used in training) and single notes by technique (`eval/techniques.py`)
 
 ### Changed
 
+- **Bar lines** come from one steady meter fitted to the whole song. Before, one beat missed by the tracker moved every later bar line
+- **Rhythm grid *Auto*** picks 1/16, 1/8T or 1/16T for every beat instead of one grid per song; the result shows `1/16 + 1/8T` when both occur
+- **Fingering** follows the hand position, so lines in the middle of the neck no longer jump to open strings: same string and fret as a human player in 87 % of notes (was 66 %)
+- **BS-RoFormer is about 2.2× faster** and needs 1 GB less memory with the same quality: it computes only the stem that is needed, chunks overlap by 1 s instead of half, and CPUs with bf16 support use it. The backing track is now exactly the mix minus the bass
+- The recording's tuning is measured before note detection, so detuned recordings are no longer rounded to the wrong semitone
 - **Interface reorganised around the song.** The sidebar is only the library and *New song*; choosing a file, progress and the result are separate screens in the main area, and starting a new song keeps the current result (*Back to the result*)
 - Tuning, rhythm grid, note detection and pitch tracking moved to a *Tuning and notation* panel next to the score, with the tuning drawn as strings in tab order. The separation model is chosen only for a new file, where it has an effect
 - One bottom bar: player plus a metronome menu, which also holds the click that follows the song

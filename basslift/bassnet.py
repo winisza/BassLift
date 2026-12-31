@@ -210,10 +210,14 @@ def predict(y16: np.ndarray, net: Optional[BassNet] = None, progress: Progress =
 # ────────────────────────────────────────────────
 # Dekodowanie: najlepsza ścieżka po stanach (wysokość albo cisza)
 # ────────────────────────────────────────────────
-def decode(pred: Dict[str, np.ndarray], threshold: float = 0.5, change_cost: float = 3.0,
+CLEAR_PITCH = 0.5      # średnie P(wysokość) w nucie, od którego nie może być martwa
+
+
+def decode(pred: Dict[str, np.ndarray], threshold: float = 0.5, change_cost: float = 8.0,
            min_note: float = 0.04) -> List[Dict]:
     """Viterbi: w każdej klatce brzmi jedna wysokość albo cisza. Nowa nuta kosztuje tym mniej, im wyższe
-    P(onset); zmiana wysokości bez onsetu jest możliwa, ale droga. `threshold` przesuwa punkt równowagi."""
+    P(onset); zmiana wysokości bez onsetu jest możliwa, ale droga. `threshold` przesuwa punkt równowagi.
+    Wartości domyślne z train/tune_decoder.py (walidacja)."""
     logp, on = pred["pitch"], np.clip(pred["onset"], 1e-4, 1 - 1e-4)
     t_n, s_n = logp.shape
     sil = s_n - 1
@@ -259,8 +263,11 @@ def decode(pred: Dict[str, np.ndarray], threshold: float = 0.5, change_cost: flo
         sub = float(np.clip(num / den, -0.5, 0.5)) if den > 1e-3 and peak[k] and k == a else 0.0
         w = slice(max(0, a - 1), a + 2)
         tech = pred["tech"][w].mean(0)
+        clear = float(np.exp(logp[a:b, p]).mean())
+        if clear >= CLEAR_PITCH:                # krótkie staccato brzmi jak martwa nuta, ale ma wysokość
+            tech = np.where(np.arange(len(tech)) == DEAD, 0.0, tech)
         notes.append({"start": (a + sub) / FPS, "end": b / FPS, "pitch": int(p) + PITCH_LO,
-                      "onset": float(on[a]), "confidence": float(np.exp(logp[a:b, p]).mean()),
+                      "onset": float(on[a]), "confidence": clear,
                       "tech": int(np.argmax(tech)), "tech_p": tech})
     return _add_dead_notes(notes, pred, on, peak, threshold)
 

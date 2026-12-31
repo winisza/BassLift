@@ -200,14 +200,15 @@ def staff_step(pitch: int, key: Dict) -> Tuple[int, int]:
 
 
 def technique_mark(tech: Optional[str], fret, prev_fret) -> str:
-    """Oznaczenie w tabulaturze: h / p (hammer-on, pull-off), / \\ (slide), x (martwa), * (flażolet),
-    T / P (kciuk i szarpnięcie w slapie). Pusty tekst = zwykła nuta."""
+    """Oznaczenie w tabulaturze: h / p (hammer-on, pull-off), / \\ (slide), x (martwa), * (flażolet).
+    Pusty tekst = zwykła nuta. Slapu (kciuk / szarpnięcie) nie oznaczamy: na prawdziwym basie sieć myli go
+    ze zwykłym szarpnięciem (eval/techniques.py)."""
     if tech in ("legato", "slide"):
         if fret is None or prev_fret is None or fret == prev_fret:
             return ""
         up = fret > prev_fret
         return ("h" if up else "p") if tech == "legato" else ("/" if up else "\\")
-    return {"dead": "x", "harmonic": "*", "slap": "T", "pop": "P"}.get(tech, "")
+    return {"dead": "x", "harmonic": "*"}.get(tech, "")
 
 
 def note_fingering(notes: List[Dict], open_pitches: List[int]):

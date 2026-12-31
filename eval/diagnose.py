@@ -44,6 +44,18 @@ CATEGORIES = {
 }
 
 
+def pitch_track(ctx):
+    """Tor wysokości do diagnozy; dla BassNet odtworzony z jego wyniku (najlepsza wysokość w klatce)."""
+    a = ctx["analysis"]
+    if not getattr(a, "pred", None):
+        return a.track
+    from basslift import bassnet
+    logp = a.pred["pitch"].astype(np.float32)
+    return tr.PitchTrack(times=np.arange(len(logp)) / bassnet.FPS * a.pred["rate"],
+                         midi=logp[:, :-1].argmax(1) + bassnet.PITCH_LO + a.pred["tuning"],
+                         confidence=1 - np.exp(logp[:, -1]), threshold=0.5, latency=0.0, engine="bassnet")
+
+
 def _f(tp, fp, fn):
     return 2 * tp / (2 * tp + fp + fn) if tp + fp + fn else 1.0
 
@@ -130,9 +142,9 @@ def breakdown(contexts):
     n_ref = n_est = 0
     f_base = []
     for ctx in contexts:
-        ref, est = ctx["truth"]["notes"], ctx["result"].notes
+        ref, est = ctx["truth"]["notes"], ev.pitched(ctx["result"].notes)
         tuning = ctx["result"].tuning_cents / 100
-        tp, events = classify(ref, est, ctx["analysis"].track, tuning)
+        tp, events = classify(ref, est, pitch_track(ctx), tuning)
         fp = sum(e["fp"] for e in events)
         fn = sum(e["fn"] for e in events)
         assert tp + fn == len(ref) and tp + fp == len(est), (ctx["name"], tp, fn, fp, len(ref), len(est))
@@ -193,7 +205,7 @@ def confidence_report(contexts):
     feats = defaultdict(list)
     ok = []
     for ctx in contexts:
-        est = ctx["result"].notes
+        est = ev.pitched(ctx["result"].notes)
         good = {j for _, j in ev.match_pairs(ctx["truth"]["notes"], est, ONSET_TOL)}
         for j, n in enumerate(est):
             ok.append(j in good)
@@ -235,7 +247,7 @@ def fingering_report(contexts):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dataset", choices=list(ev.DATASETS), required=True)
-    ap.add_argument("--engine", choices=["crepe", "pyin"], default="crepe")
+    ap.add_argument("--engine", choices=list(tr.ENGINES), default=tr.DEFAULT_ENGINE)
     ap.add_argument("--separation", choices=["demucs", "oracle"])
     ap.add_argument("--demucs-model", default="bs_roformer_sw")
     ap.add_argument("--crop", type=float, nargs=2, default=[30, 90])

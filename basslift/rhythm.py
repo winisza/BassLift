@@ -89,8 +89,10 @@ def _beat_this(mix, sr) -> Dict:
 # Beaty z aktywacji: jedno ciągłe metrum dla całego utworu
 # ────────────────────────────────────────────────
 BEAT_FPS = 50
+METERS = (4, 3, 5, 7)
 BEAT_PERIODS = np.arange(13, 56)   # klatki na beat: 230..55 BPM
 TEMPO_CHANGE_COST = 300.0          # kara za względną zmianę tempa między beatami
+TEMPO_JITTER_COST = 1.0
 TEMPO_PRIOR = (0.3, 26.0, 0.6)     # waga, typowy okres (115 BPM), szerokość w oktawach
 
 
@@ -102,7 +104,11 @@ def beats_from_activations(act: Dict):
         return act["beats"], act["downbeats"]
     if len(act["beat"]) < 4 * BEAT_PERIODS[-1] or np.max(act["beat"]) < 0:
         return np.zeros(0), np.zeros(0)
-    _, frames, count = max((_bar_path(act["beat"], act["down"], bpb) for bpb in (3, 4)), key=lambda r: r[0])
+    # metrum z najwyżej 90 s ze środka utworu (starcza, a liczenie wszystkich na całości trwałoby 4× dłużej)
+    skip = max(0, len(act["beat"]) - 90 * BEAT_FPS) // 2
+    middle = slice(skip, len(act["beat"]) - skip)
+    meter = max(METERS, key=lambda bpb: _bar_path(act["beat"][middle], act["down"][middle], bpb)[0])
+    _, frames, count = _bar_path(act["beat"], act["down"], meter)
     times = _refine_beats(frames, act["beat"])
     return times, times[count == 0]
 
@@ -113,7 +119,9 @@ def _bar_path(beat, down, bpb: int):
         p = np.pad(x, 1, mode="edge")
         return np.clip(np.maximum(np.maximum(p[:-2], p[2:]) - 0.7, x), -4.0, 5.0)
     t_n, periods, k_n, last = len(beat), BEAT_PERIODS, len(BEAT_PERIODS), int(BEAT_PERIODS[-1])
-    change = -TEMPO_CHANGE_COST * np.abs(np.log(periods[:, None] / periods[None, :]))
+    # okres to liczba całkowita klatek, więc równe 140 BPM (21,4 klatki) to na zmianę 21 i 22: ±1 jest tanie
+    step = np.abs(periods[:, None] - periods[None, :])
+    change = -TEMPO_CHANGE_COST * np.maximum(step - 1, 0) / periods[None, :] - TEMPO_JITTER_COST * (step > 0)
     weight, centre, width = TEMPO_PRIOR
     prior = -weight * 0.5 * (np.log2(periods / centre) / width) ** 2
     obs = np.repeat(evidence(beat)[:, None], bpb, 1)
@@ -192,10 +200,21 @@ def build_grid(beats, downbeats, duration: float) -> BeatGrid:
 # ────────────────────────────────────────────────
 # Kwantyzacja
 # ────────────────────────────────────────────────
-# Podziały beatu w trybie „auto”: pozycje i kara za rzadszy podział
-AUTO_GRIDS = [("16", np.arange(5) / 4, 0.0), ("8t", np.arange(4) / 3, 1.5), ("16t", np.arange(7) / 6, 4.0)]
-GRID_SWITCH = 1.2          # kara za zmianę podziału z beatu na beat
+# Podziały beatu w trybie „auto” i kary za podział inny niż w większości utworu: w utworze szesnastkowym
+# triola musi być wyraźna, w shuffle'u wyraźna musi być szesnastka
+AUTO_GRIDS = [("16", np.arange(5) / 4), ("8t", np.arange(4) / 3), ("16t", np.arange(7) / 6)]
+GRID_PENALTY = {"16": (0.0, 1.5, 4.0), "8t": (1.0, 0.0, 3.0)}
+GRID_SWITCH = 1.5          # kara za zmianę podziału z beatu na beat
 ONSET_SPREAD = 0.014       # s — typowy rozrzut początków nut względem równej siatki
+
+
+def note_offset(pos: np.ndarray, bpm: float) -> float:
+    """O ile beatów basista gra przed (−) albo za (+) siatką w całym utworze: mediana nut leżących blisko
+    beatów. Bez tego ósemki grane 30 ms za wcześnie wyglądają przy szybkim tempie jak triole."""
+    dev = pos - np.round(pos)
+    near = dev[np.abs(dev) < 0.17]
+    limit = 0.045 * bpm / 60
+    return float(np.clip(np.median(near), -limit, limit)) if len(near) >= 8 else 0.0
 
 
 def beat_grids(notes: List[Dict], grid: BeatGrid) -> Dict[int, str]:
@@ -205,6 +224,7 @@ def beat_grids(notes: List[Dict], grid: BeatGrid) -> Dict[int, str]:
     if not notes:
         return {}
     pos = np.atleast_1d(grid.to_beats([n["start"] for n in notes]))
+    pos = pos - note_offset(pos, grid.bpm)
     sigma = ONSET_SPREAD * grid.bpm / 60 + 0.02
     by_beat: Dict[int, List[float]] = {}
     for x in pos:
@@ -212,13 +232,19 @@ def beat_grids(notes: List[Dict], grid: BeatGrid) -> Dict[int, str]:
         by_beat.setdefault(k, []).append(x - k)
     beats = sorted(by_beat)
     cost = np.zeros((len(beats), len(AUTO_GRIDS)))
+    split = np.zeros(len(beats), bool)       # czy w beacie jest nuta między uderzeniami
     for i, k in enumerate(beats):
         f = np.array(by_beat[k])
-        for g, (_, points, penalty) in enumerate(AUTO_GRIDS):
+        for g, (_, points) in enumerate(AUTO_GRIDS):
             dist = np.abs(f[:, None] - points[None])
             slots = dist.argmin(1)
-            fit = np.minimum(dist.min(1) ** 2 / (2 * sigma ** 2), 6.0) + math.log(len(points) - 1)
-            cost[i, g] = fit.sum() + 4.0 * (len(slots) - len(set(slots))) + penalty
+            fit = np.minimum(dist.min(1) ** 2 / (2 * sigma ** 2), 6.0)
+            inside = (slots > 0) & (slots < len(points) - 1)      # nuty na beacie pasują do każdego podziału
+            cost[i, g] = fit.sum() + 4.0 * (len(slots) - len(set(slots))) \
+                + inside.sum() * math.log(len(points) - 1)
+            split[i] |= inside.any()
+    feel = AUTO_GRIDS[int(cost[:, :2].sum(0).argmin())][0]
+    cost += split[:, None] * np.array(GRID_PENALTY[feel])
     total, back = cost[0], []
     for i in range(1, len(beats)):
         gap = min(beats[i] - beats[i - 1], 4)
@@ -245,6 +271,8 @@ def quantize(notes: List[Dict], grid: BeatGrid, mode: str = "16") -> List[Dict]:
         return []
     raw_starts = np.atleast_1d(grid.to_beats([n["start"] for n in notes]))
     raw_ends = np.atleast_1d(grid.to_beats([n["end"] for n in notes]))
+    offset = note_offset(raw_starts, grid.bpm)
+    raw_starts, raw_ends = raw_starts - offset, raw_ends - offset
     if mode == "auto":
         grids = beat_grids(notes, grid)
         default = SUBDIVISIONS[main_grid(grids)]

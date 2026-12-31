@@ -94,7 +94,10 @@ def main():
         lp = F.cross_entropy(p.transpose(1, 2), pitch, ignore_index=-1, label_smoothing=.02)
         w = 1 + 4 * onset
         lo = (F.binary_cross_entropy_with_logits(o, onset, reduction="none") * w).mean() * 4
-        lt = F.cross_entropy(k.transpose(1, 2), tech, ignore_index=-1, weight=tech_w) * .25 if (tech >= 0).any() else 0
+        lt = F.cross_entropy(k.transpose(1, 2), tech.clamp(min=-1), ignore_index=-1, weight=tech_w) * .25 if (tech >= 0).any() else 0
+        if (tech == -2).any():      # nagrania bez opisu technik: staccato nie może udawać martwej nuty
+            p_dead = torch.softmax(k[tech == -2], -1)[:, bassnet.DEAD]
+            lt = lt - torch.log((1 - p_dead).clamp(min=1e-4)).mean() * .25
         loss = lp + lo + lt
         opt.zero_grad()
         loss.backward()

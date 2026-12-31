@@ -160,9 +160,10 @@ def fingering(notes, tuning, rng):
             pos = int(np.clip(pos, n.fret - 4, n.fret))
 
 
-def make_line(rng, seconds=32.0):
-    """-> (nuty, info). Czasy w sekundach, z ludzkimi odchyłkami."""
-    style = rng.choice(list(STYLES), p=np.array(list(STYLES.values())) / sum(STYLES.values()))
+def make_line(rng, seconds=32.0, styles=None):
+    """-> (nuty, info). Czasy w sekundach, z ludzkimi odchyłkami. `styles` zawęża losowanie stylu."""
+    names = list(styles or STYLES)
+    style = rng.choice(names, p=np.array([STYLES[n] for n in names]) / sum(STYLES[n] for n in names))
     tuning = TUNINGS[rng.choice(len(TUNINGS), p=[w for _, w in TUNINGS])][0]
     lo_bpm, hi_bpm = {"sixteenths": (70, 135), "funk": (75, 125), "slap": (75, 125), "walking": (90, 240),
                       "ballad": (55, 100), "gallop": (90, 170), "melodic": (65, 140)}.get(style, (75, 180))

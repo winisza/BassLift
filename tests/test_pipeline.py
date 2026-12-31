@@ -300,3 +300,92 @@ def test_concert_key_follows_the_recording():
     d = notation.tab_data(q, g, ["Eb", "Ab", "Db", "Gb"], "16")
     assert (d["key"]["fifths"], d["key"]["mode"]) == (1, "minor")             # zapis: e-moll
     assert (d["concert_key"]["tonic"], d["concert_key"]["mode"]) == (3, "minor")  # brzmi: es/dis-moll
+
+
+# ── ciągłe metrum, podziały i palcowanie ─────────
+def beat_activations(beats, downbeats, total, miss=()):
+    act = {k: np.full(int(total * rhythm.BEAT_FPS), -8.0, np.float32) for k in ("beat", "down")}
+    for i, t in enumerate(beats):
+        if i not in miss:
+            act["beat"][int(round(t * rhythm.BEAT_FPS))] = 4.0
+    for t in downbeats:
+        act["down"][int(round(t * rhythm.BEAT_FPS))] = 2.0
+    return act
+
+
+def test_missed_beats_do_not_shift_later_bars():
+    beats = 0.5 + 0.5 * np.arange(64)
+    act = beat_activations(beats, beats[::4], 34.0, miss={13, 14, 30})  # sieć nie zauważyła 3 uderzeń
+    found, down = rhythm.beats_from_activations(act)
+    g = rhythm.build_grid(found, down, 34.0)
+    assert g.beats_per_bar == 4
+    assert np.allclose(np.mod(g.to_beats(beats[::4]) + 0.1, 4), 0.1, atol=0.08)
+
+
+@pytest.mark.parametrize("bpb", [3, 4, 5, 7])
+def test_meter_from_activations(bpb):
+    beats = 0.3 + 0.45 * np.arange(70)
+    found, down = rhythm.beats_from_activations(beat_activations(beats, beats[::bpb], 32.0))
+    assert rhythm.build_grid(found, down, 32.0).beats_per_bar == bpb
+
+
+def test_silence_gives_default_grid():
+    quiet = np.full(2000, -9.0, np.float32)
+    assert rhythm.build_grid(*rhythm.beats_from_activations({"beat": quiet, "down": quiet}), 40.0).bpm == 120.0
+
+
+def test_auto_grid_mixes_sixteenths_and_triplets():
+    g = make_grid(offset=0.0)
+    starts = [0, .25, .5, .75, 1, 1.25, 1.5, 1.75, 2, 2 + 1 / 3, 2 + 2 / 3, 3, 3 + 1 / 3, 3 + 2 / 3, 4]
+    q = rhythm.quantize([note(b * 0.5 + 0.004, b * 0.5 + 0.1, 28) for b in starts], g, "auto")
+    assert [n["beat"] for n in q] == pytest.approx(starts, abs=1e-5)
+    tab = notation.generate_tab(q, g, list("EADG"), "mixed")
+    rows = [r for r in tab.splitlines() if r[:1] in "EADG" and "|" in r]
+    assert len({len(r) for r in rows}) == 1  # struny równej długości mimo różnych podziałów
+
+
+def test_fingering_stays_in_position_instead_of_open_strings():
+    # C-dur w pozycji 3.–5. progu: D i G gra się na 5. progu, nie na pustych strunach
+    assert notation.fingering([36, 38, 40, 41, 43, 45, 47, 48], [28, 33, 38, 43])[1] == (1, 5)
+    # riff wokół pustej struny E zostaje na niej
+    assert notation.fingering([28, 28, 31, 28, 30, 28], [28, 33, 38, 43])[0] == (0, 0)
+
+
+def test_techniques_in_tab():
+    g = make_grid(offset=0.0)
+    line = [(0, 31, "normal"), (.5, 33, "legato"), (1, 33, "dead"), (1.5, 36, "slide"), (2, 57, "harmonic")]
+    q = rhythm.quantize([{**note(b * .5, b * .5 + .2, p), "tech": k} for b, p, k in line], g, "16")
+    d = notation.tab_data(q, g, list("EADG"), "16")["notes"]
+    assert [n["mark"] for n in d] == ["", "h", "x", "/", "*"]
+    assert d[0]["string"] == d[1]["string"]                      # hammer-on na tej samej strunie
+    assert (d[4]["string"], d[4]["fret"]) in {(1, 7), (2, 5), (1, 19)}   # flażolet: próg węzła
+    assert "<notehead>x</notehead>" in notation.notes_to_musicxml(q, g)
+
+
+def test_bassnet_decoder_repeats_and_dead_notes():
+    from basslift import bassnet as bn
+    n = 200
+    pitch = np.full((n, bn.N_PITCH + 1), -9.0, np.float32)
+    pitch[:, -1] = 0.0
+    pitch[20:120, -1], pitch[20:120, 28 - bn.PITCH_LO] = -9.0, 0.0
+    onset, tech = np.full(n, 0.01, np.float32), np.zeros((n, 7), np.float32)
+    tech[:, 0] = 1.0
+    onset[[20, 70, 150]] = 0.95
+    tech[149:152] = np.eye(7)[bn.DEAD]
+    notes = bn.decode({"pitch": pitch, "onset": onset, "tech": tech})
+    assert [(round(x["start"], 1), x["pitch"], x["tech"]) for x in notes] == \
+        [(0.2, 28, 0), (0.7, 28, 0), (1.5, 28, bn.DEAD)]
+
+
+def test_bassnet_hears_a_synthetic_bass_line():
+    sr, line = 16000, [(0.3, 28), (0.8, 33), (1.3, 33), (1.8, 40)]
+    y = np.random.default_rng(0).normal(0, 1e-4, 3 * sr)
+    for start, p in line:
+        t = np.arange(int(0.45 * sr)) / sr
+        f = 440 * 2 ** ((p - 69) / 12)
+        y[int(start * sr):][:len(t)] += 0.3 * sum(np.sin(2 * np.pi * f * h * t) / h for h in range(1, 8)) * np.exp(-3 * t) \
+            * np.clip((0.45 - t) / 0.03, 0, 1)   # palec tłumi strunę, zamiast ucinać dźwięk z trzaskiem
+    grid = make_grid(offset=0.3)
+    result = tr.finish(tr.analyze(y.astype(np.float32), sr, grid=grid))
+    assert [n["pitch"] for n in result.raw_notes] == [p for _, p in line]
+    assert all(abs(n["start"] - s) < 0.03 for n, (s, _) in zip(result.raw_notes, line))

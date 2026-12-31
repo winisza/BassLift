@@ -38,7 +38,9 @@ MIN_NOTE = 0.05           # s — krótsze segmenty to artefakty
 MAX_GAP = 0.06            # s — dziura bez tonu, którą jeszcze sklejamy w jedną nutę
 SETTLE = 0.02             # s — atak pomijany przy liczeniu wysokości
 ONSET_HOP = 256           # przy 22050 Hz = 11.6 ms
-BASSNET_THRESHOLD = 0.45
+# suwak pewności 0 / 40 / 127 -> próg P(onset) i najniższa pewność nuty; środek z train/tune_decoder.py
+BASSNET_ONSET = (0.2, 0.5, 0.8)
+BASSNET_CONFIDENCE = (0.15, 0.5, 0.75)
 MIN_RETUNE = 0.12         # półtony — od takiego odstrojenia nagranie jest przestrajane przed siecią
 CREPE_BATCH = 32          # ~37 MB RAM na klatkę w batchu (im2col drugiej warstwy): 32 ≈ 1.6 GB
 
@@ -57,8 +59,8 @@ class PitchTrack:
 
 def slider_threshold(engine: str, slider: int) -> float:
     """Suwak 0..127 -> próg voiced prob (pyin) / periodicity (CREPE)."""
-    if engine == "bassnet":            # próg P(onset); 40 (domyślny) = próg dobrany na walidacji
-        return float(np.interp(slider, [0, 40, 127], [0.15, BASSNET_THRESHOLD, 0.85]))
+    if engine == "bassnet":
+        return float(np.interp(slider, [0, 40, 127], BASSNET_ONSET))
     if engine == "pyin":
         return 0.10 + slider / 127 * 0.50
     return 0.21 + slider / 127 * 0.30
@@ -173,9 +175,13 @@ def predict_bassnet(y: np.ndarray, sr: int, progress: Progress = None) -> Dict[s
 def notes_bassnet(pred: Dict[str, np.ndarray], threshold: float, rms_t: np.ndarray, rms: np.ndarray) -> List[Dict]:
     from . import bassnet
     found = bassnet.decode({k: pred[k].astype(np.float32) for k in ("pitch", "onset", "tech")}, threshold)
+    least = float(np.interp(threshold, BASSNET_ONSET, BASSNET_CONFIDENCE))
     loud_ref = np.percentile(rms, 98) + 1e-9
     out = []
     for n in found:
+        confidence = n["confidence"] * (0.5 + 0.5 * n["onset"])
+        if confidence < least:
+            continue
         if not BASS_MIDI_MIN <= n["pitch"] <= BASS_MIDI_MAX + 7:
             continue
         start, end = n["start"] * pred["rate"], n["end"] * pred["rate"]
@@ -183,7 +189,7 @@ def notes_bassnet(pred: Dict[str, np.ndarray], threshold: float, rms_t: np.ndarr
         peak = float(np.max(rms[attack])) if np.any(attack) else 0.0
         out.append({"start": round(max(0.0, start), 4), "end": round(end, 4), "pitch": n["pitch"],
                     "velocity": int(np.clip(40 + 87 * peak / loud_ref, 40, 127)),
-                    "confidence": round(n["confidence"] * (0.5 + 0.5 * n["onset"]), 3),
+                    "confidence": round(confidence, 3),
                     "tech": bassnet.TECHS[n["tech"]]})
     return out
 
