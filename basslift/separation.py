@@ -10,10 +10,11 @@ import logging
 import math
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
@@ -93,14 +94,14 @@ def separate(path: Path, model: str = DEFAULT_MODEL,
     `target` = potrzebna jest tylko ta ścieżka: RoFormer liczy wtedy tylko ją i zwraca
     {target, "rest"}; gdyby bas wyszedł prawie pusty, liczy wszystkie (źródło awaryjne)."""
     model = effective_model(model)
-    with _lock:
+    with _lock, _readable(Path(path)) as src:
         try:
             if model in ROFORMER_MODELS:
-                sr, stems = _separate_roformer(Path(path), ROFORMER_MODELS[model], progress, target)
+                sr, stems = _separate_roformer(src, ROFORMER_MODELS[model], progress, target)
                 if target == "bass" and bass_lost(stems):
-                    sr, stems = _separate_roformer(Path(path), ROFORMER_MODELS[model], progress, None)
+                    sr, stems = _separate_roformer(src, ROFORMER_MODELS[model], progress, None)
                 return sr, stems
-            return _separate_demucs(Path(path), model, progress)
+            return _separate_demucs(src, model, progress)
         finally:
             free_gpu_memory()
 
@@ -130,8 +131,8 @@ def _separate_demucs(path: Path, model: str, progress):
 # BS-RoFormer (audio-separator)
 # ────────────────────────────────────────────────
 def _ensure_ffmpeg():
-    """audio-separator wymaga `ffmpeg` w PATH — bierzemy statyczną binarkę z imageio-ffmpeg,
-    bez instalowania czegokolwiek w systemie. Przy okazji działa odczyt m4a/aac."""
+    """audio-separator i odczyt m4a/aac wymagają `ffmpeg` w PATH — bierzemy statyczną binarkę
+    z imageio-ffmpeg, bez instalowania czegokolwiek w systemie."""
     if shutil.which("ffmpeg"):
         return
     import imageio_ffmpeg
@@ -145,6 +146,30 @@ def _ensure_ffmpeg():
         else:
             link.symlink_to(exe)
     os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+
+
+@contextmanager
+def _readable(path: Path):
+    """Plik, który przeczytają oba modele. m4a/aac nie zna libsndfile (a librosa od 1.0 nie sięga już sama
+    po ffmpeg), więc takie nagrania zamieniamy na czas separacji na WAV."""
+    import soundfile as sf
+    try:
+        sf.info(str(path))
+        known = True
+    except sf.LibsndfileError:
+        known = False
+    if known:
+        yield path
+        return
+    _ensure_ffmpeg()
+    with tempfile.TemporaryDirectory(prefix="basslift_") as tmp:
+        wav = Path(tmp) / "input.wav"
+        run = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(path), "-map", "0:a:0",
+                              "-c:a", "pcm_f32le", str(wav)], capture_output=True, text=True, errors="replace")
+        if run.returncode or not wav.exists():
+            raise RuntimeError("nie rozpoznano dźwięku w pliku" + (f" ({run.stderr.strip().splitlines()[-1]})"
+                                                                    if run.stderr.strip() else ""))
+        yield wav
 
 
 ROFORMER_FADE = 1.0      # s — zakładka sąsiednich fragmentów (przejście liniowe)

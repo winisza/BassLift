@@ -396,3 +396,23 @@ def test_bassnet_hears_a_synthetic_bass_line():
     result = tr.finish(tr.analyze(y.astype(np.float32), sr, grid=grid))
     assert [n["pitch"] for n in result.raw_notes] == [p for _, p in line]
     assert all(abs(n["start"] - s) < 0.03 for n, (s, _) in zip(result.raw_notes, line))
+
+
+@pytest.mark.parametrize("cents, ioi, random_phase", [(0, 0.125, False), (-40, 0.25, True)])
+def test_retuning_only_when_the_recording_is_really_detuned(cents, ioi, random_phase):
+    """Identyczne nuty co 125 ms (sekwencer) dają prążki widma co 8 Hz: pomiar stroju pokazuje −44 centy,
+    choć nagranie stroi. Prawdziwe odstrojenie nadal ma być poprawione."""
+    sr, line, rng = 16000, [28, 28, 33, 33, 38, 38, 33, 28] * 5, np.random.default_rng(0)
+    y = np.zeros(int((len(line) * ioi + 1) * sr))
+    t = np.arange(int(0.88 * ioi * sr)) / sr
+    for k, p in enumerate(line):
+        f, phase = 440 * 2 ** ((p - 69 + cents / 100) / 12), rng.uniform(0, 2 * np.pi) * random_phase
+        y[int((0.25 + k * ioi) * sr):][:len(t)] += 0.27 * np.exp(-6 * t) * sum(
+            a * np.sin(h * (2 * np.pi * f * t + phase)) for h, a in enumerate((1, .7, .5, .35, .25, .15), 1))
+    assert abs(tr.recording_tuning(y.astype(np.float32))) >= tr.MIN_RETUNE
+    done = []
+    pred = tr.predict_bassnet(y.astype(np.float32), sr, progress=done.append)
+    assert abs(100 * pred["tuning"] - cents) < 5 and (pred["rate"] == 1.0) == (cents == 0)
+    assert done == sorted(done) and done[-1] == 1.0
+    notes = tr.notes_bassnet(pred, 0.5, np.arange(len(y) // 160) * 0.01, np.ones(len(y) // 160))
+    assert [n["pitch"] for n in notes].count(28) == line.count(28) and abs(len(notes) - len(line)) <= 1

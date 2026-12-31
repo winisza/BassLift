@@ -96,10 +96,40 @@ def test_retranscribe_other_engine_reuses_beats(tmp_path, fake_models):
     assert fake_models["analyze"][-1] == {"engine": "pyin", "grid_reused": True}
 
 
-def test_separation_error_is_reported_with_hint(tmp_path, fake_models):
+def test_separation_error_is_reported(tmp_path, fake_models):
     store = jobs.JobStore(tmp_path)
     job = store.submit("extract", upload(tmp_path, "song.m4a"), params(), wait=True)
-    assert job.state == "error" and "ffmpeg" in job.error
+    assert job.state == "error" and "cannot decode" in job.error
+
+
+def test_m4a_is_decoded_for_both_models_and_leaves_no_files(tmp_path, monkeypatch):
+    """librosa od 1.0 i demucs nie czytają m4a — przed separacją dekoduje je dołączony ffmpeg."""
+    import subprocess
+    import imageio_ffmpeg
+    import soundfile as sf
+    wav, m4a, seen = tmp_path / "a.wav", tmp_path / "ż a.m4a", []
+    sf.write(wav, 0.3 * np.sin(2 * np.pi * 110 * np.arange(SR) / SR), SR)
+    subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-i", str(wav), str(m4a)], check=True)
+
+    def model(path, *_):
+        y, sr = sf.read(str(path))
+        seen.append((Path(path), len(y) / sr, float(np.sqrt(np.mean(y ** 2)))))
+        return sr, {"bass": np.stack([y, y]), "rest": np.stack([y, y])}
+
+    monkeypatch.setattr(separation, "effective_model", lambda m: m)
+    monkeypatch.setattr(separation, "_separate_roformer", model)
+    monkeypatch.setattr(separation, "_separate_demucs", model)
+    for name in ("bs_roformer_sw", "htdemucs"):
+        separation.separate(m4a, name, target="bass")
+        separation.separate(wav, name, target="bass")
+    decoded, direct = seen[0::2], seen[1::2]
+    assert all(p.suffix == ".wav" and p != wav and not p.exists() for p, _, _ in decoded)
+    assert all(p == wav for p, _, _ in direct)
+    assert all(abs(sec - 1) < 0.1 and abs(rms - 0.212) < 0.02 for _, sec, rms in decoded)
+
+    broken = upload(tmp_path, "broken.m4a")
+    with pytest.raises(RuntimeError, match="nie rozpoznano"):
+        separation.separate(broken, "htdemucs")
 
 
 def test_old_jobs_are_evicted_with_their_files(tmp_path, fake_models, monkeypatch):

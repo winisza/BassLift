@@ -155,19 +155,31 @@ def recording_tuning(y16: np.ndarray) -> float:
     return float(np.angle(z) / (2 * np.pi)) if abs(z) > 0 else 0.0
 
 
+def _pitch_certainty(pred: Dict[str, np.ndarray]) -> float:
+    """Średnie prawdopodobieństwo najpewniejszej wysokości (cisza się nie liczy)."""
+    return float(np.exp(pred["pitch"][:, :-1]).max(1).mean())
+
+
 def predict_bassnet(y: np.ndarray, sr: int, progress: Progress = None) -> Dict[str, np.ndarray]:
     """Wynik sieci co 10 ms w czasie nagrania, plus `tuning` (półtony)."""
     from scipy.signal import resample_poly
     from . import bassnet
     g = math.gcd(sr, bassnet.SR)
     y16 = resample_poly(y, bassnet.SR // g, sr // g).astype(np.float32) if sr != bassnet.SR else y
-    tuning = recording_tuning(y16)
-    rate = 1.0
-    if abs(tuning) >= MIN_RETUNE:      # odtwarzamy odrobinę wolniej / szybciej, żeby trafić w A=440
+    tuning, rate = recording_tuning(y16), 1.0
+    if abs(tuning) < MIN_RETUNE:
+        pred = bassnet.predict(y16, progress=progress)
+    else:
+        # odtwarzamy odrobinę wolniej / szybciej, żeby trafić w A=440. Pomiar mylą jednak równo powtarzane,
+        # identyczne nuty (bas z sekwencera), więc zostaje wersja, której wysokości sieć jest pewniejsza
+        half = lambda k: progress and (lambda f: progress((k + f) / 2))
+        plain = bassnet.predict(y16, progress=half(0))
         rate = 2 ** (-tuning / 12)
         n = int(len(y16) / rate)
-        y16 = np.interp(np.arange(n) * rate, np.arange(len(y16)), y16).astype(np.float32)
-    pred = bassnet.predict(y16, progress=progress)
+        pred = bassnet.predict(np.interp(np.arange(n) * rate, np.arange(len(y16)), y16).astype(np.float32),
+                               progress=half(1))
+        if _pitch_certainty(plain) >= _pitch_certainty(pred):
+            pred, tuning, rate = plain, 0.0, 1.0
     return {"pitch": pred["pitch"].astype(np.float16), "onset": pred["onset"].astype(np.float16),
             "tech": pred["tech"].astype(np.float16), "level": pred["level"].astype(np.float16),
             "tuning": tuning, "rate": rate}

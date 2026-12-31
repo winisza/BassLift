@@ -1051,7 +1051,7 @@ const I18N = {
     model_mdx: 'Slower (mdx_extra)',
     insp_title: 'Tuning and notation',
     insp_hint: 'Changes show in the score right away',
-    set_threshold: 'Note detection',
+    set_threshold: 'Detection threshold',
     set_threshold_low: 'more notes',
     set_threshold_high: 'confident only',
     set_tuning: 'Tuning',
@@ -2534,7 +2534,8 @@ function scoreSvg(d, width, view) {
     const sysTop = y, xEnd = sys.lx + sys.count * sys.w, scale = sys.w / barW;
     const geos = Array.from({ length: sys.count }, (_, k) => (
       { bar: sys.first + k, bx: sys.lx + k * sys.w, w: sys.w, pad: barPad * scale, sw: slotW * scale }));
-    out.push(`<text class="t-num" x="${f(sys.lx)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
+    // numer taktu nad początkiem pięciolinii: nad pierwszą nutą zasłaniałby go znak „h” / „p”
+    out.push(`<text class="t-num" x="${f(staffX)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
     let yc = sysTop + rem * 1.6, linesTop = null, linesBot = 0;
     if (withStaff) {
       const sg = geos.map(g => staffGeom(staffBy.get(g.bar) || []));
