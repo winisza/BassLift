@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Repeats**: a switch in *Tuning and notation* writes repeated bars once, like printed music: repeat signs with `×2`, `×3`…, first and second endings, and multi-bar rests. Only bars with the same notes at the same places are folded (note lengths may differ). During playback the label counts the passes (`2/4`), and the cursor, loops and clicks work on the folded score. Off by default; exported files are not changed. `tab_data` has `repeats`
+
+### Fixed
+
+- **The score follows playback**: it never scrolled by itself, because the position of the current line was read in a way that does not exist for SVG. Now the playing line moves to the top with the next lines below it. A loop or a repeat that fits on the screen stays still, and after you scroll by hand the score waits 4 seconds before following again
+
 Ideas under consideration (no commitments):
 
 - Web UI hosted version (no local backend needed)

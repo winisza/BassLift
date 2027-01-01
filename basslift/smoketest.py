@@ -109,6 +109,23 @@ def run(window, out: Path, save_dir: Path):
         time.sleep(1.5)
         report["player_played"] = js("player.currentTime > beatToTime(4) + 0.5")
         js("player.pause(); player.muted = false")
+        # zapis przewija się za kursorem (niski panel: widać jeden system)
+        js("""(() => { const v = document.getElementById('tabView'); v.style.flex = 'none'; v.style.height = '170px';
+          v.scrollTop = 0; seekTo(beatToTime((scoreLayout.bars.filter(b => b.sys === 0).length) * scoreLayout.beatsPerBar) - 0.4);
+          player.muted = true; player.play(); })()""")
+        time.sleep(2.0)
+        report["score_follows_playback"] = js("""(() => { const v = document.getElementById('tabView').getBoundingClientRect(),
+          c = document.getElementById('playCursor').getBoundingClientRect();
+          return [scoreLayout.systems.length > 1, document.getElementById('tabView').scrollTop > 20, c.top >= v.top - 1 && c.bottom <= v.bottom + 1]; })()""")
+        js("""(() => { const v = document.getElementById('tabView'); player.pause(); player.muted = false; v.style.flex = v.style.height = ''; })()""")
+        # repetycje: [takty w zapisie, takty utworu, napisy], po wyłączeniu wszystkie nuty wracają
+        report["repeats"] = js("""(() => { const box = document.getElementById('repeatsToggle'), was = box.checked;
+          const set = on => { if (box.checked !== on) box.click(); };
+          set(true);
+          const r = [scoreLayout.bars.length, tabDataView.bars, [...document.querySelectorAll('#tabView .t-rep')].map(x => x.textContent)];
+          set(false);
+          r.push(document.querySelectorAll('#tabView .t-fret').length === tabDataView.notes.length);
+          set(was); return r; })()""")
 
         # strój z listy: 5 strun przelicza TAB (bez nowej separacji), potem powrót do stroju sprzed testu
         def wait_strings(notes):

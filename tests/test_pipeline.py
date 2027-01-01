@@ -416,3 +416,50 @@ def test_retuning_only_when_the_recording_is_really_detuned(cents, ioi, random_p
     assert done == sorted(done) and done[-1] == 1.0
     notes = tr.notes_bassnet(pred, 0.5, np.arange(len(y) // 160) * 0.01, np.ones(len(y) // 160))
     assert [n["pitch"] for n in notes].count(28) == line.count(28) and abs(len(notes) - len(line)) <= 1
+
+
+def repeats_of(pattern):
+    """Takty jako litery; kropka = pusty takt."""
+    return notation.find_repeats([() if c == "." else ((0, c),) for c in pattern])
+
+
+@pytest.mark.parametrize("pattern, expected", [
+    ("ABCD", []),
+    ("AABC", []),                                                    # znak za jeden takt niczego nie skraca
+    ("XABABABY", [{"bar": 1, "len": 2, "times": 3, "ending": 0}]),
+    ("AAAA", [{"bar": 0, "len": 1, "times": 4, "ending": 0}]),       # a nie dwa takty dwa razy
+    ("ABCDABCE", [{"bar": 0, "len": 4, "times": 2, "ending": 1}]),
+    ("ABCDABCDABCE", [{"bar": 0, "len": 4, "times": 3, "ending": 1}]),
+    ("ABCDEABCFG", [{"bar": 0, "len": 5, "times": 2, "ending": 2}]),
+    ("A....B", [{"bar": 1, "rest": 4}]),
+    ("", []),
+])
+def test_repeats(pattern, expected):
+    assert repeats_of(pattern) == expected
+
+
+def test_repeats_never_hide_a_different_bar():
+    """Rozwinięcie repetycji musi odtworzyć utwór takt po takcie."""
+    rng = np.random.default_rng(3)
+    for _ in range(60):
+        riffs = ["".join(rng.choice(list("ABC."), rng.integers(1, 5))) for _ in range(3)]
+        song = "".join(riffs[k] * r for k, r in zip(rng.integers(0, 3, 9), rng.integers(1, 5, 9)))
+        played, i = "", 0
+        for r in repeats_of(song) + [{"bar": len(song)}]:
+            played += song[i:r["bar"]]
+            if "rest" in r:
+                played += "." * r["rest"]
+            elif "len" in r:
+                block, last = song[r["bar"]:r["bar"] + r["len"]], r["bar"] + r["len"] * r["times"]
+                played += block * (r["times"] - 1) + block[:r["len"] - r["ending"]] + song[last - r["ending"]:last]
+            i = len(played)
+        assert played == song
+
+
+def test_repeats_in_tab_data_ignore_note_length():
+    g = make_grid(offset=0.0)
+    riff = [(0, 28), (1, 31), (2.5, 33)]
+    line = [note((8 * k + b) * .5 / 2, (8 * k + b) * .5 / 2 + .1 + .1 * (k % 2), p) for k in range(4) for b, p in
+            [(2 * x, p) for x, p in riff]]
+    d = notation.tab_data(rhythm.quantize(line, g, "16"), g, list("EADG"), "16")
+    assert d["repeats"] == [{"bar": 0, "len": 1, "times": 4, "ending": 0}] and len(d["notes"]) == 12

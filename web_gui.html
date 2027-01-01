@@ -422,6 +422,10 @@
   /* Odtwarzanie: kursor, grana nuta, pętla */
   .p-cursor { stroke: var(--play); stroke-width: 2; stroke-linecap: round; }
   .p-loop { fill: var(--accent); opacity: 0.13; }
+  .t-rep { fill: var(--text); font-family: var(--sans); font-weight: 700; }
+  .t-rep.now { fill: var(--play); }
+  .t-volta { fill: none; stroke: var(--text2); stroke-width: 1; }
+  .t-multirest { stroke: var(--text); }
   .t-fret.playing, .t-cont.playing, .s-head.playing { fill: var(--play); }
   .s-dead.playing { stroke: var(--play); }
 
@@ -697,6 +701,10 @@ terminal: python run.py</div>
             </label>
           </div>
         </div>
+        <div class="field">
+          <label class="switch"><span data-i18n="set_repeats">Repetycje</span><input type="checkbox" class="vh" id="repeatsToggle" /><i></i></label>
+          <span class="hint" id="repeatsHint" style="display:block"></span>
+        </div>
       </aside>
     </div>
 
@@ -944,6 +952,10 @@ const I18N = {
     engine_pyin: 'pyin',
     engine_crepe: 'CREPE (wolne)',
     engine_hint: 'Zmiana wymaga ponownej analizy basu',
+    set_repeats: 'Repetycje',
+    repeats_off: 'Powtarzające się takty zapisane raz, np. ×2',
+    repeats_on: 'Taktów w zapisie: {x} zamiast {y}',
+    repeats_none: 'W tym utworze nie ma powtórzeń do skrócenia',
     set_stem: 'Co wydzielić',
     stem_vocals: 'Wokal i instrumental',
     stem_drums: 'Perkusja i reszta',
@@ -1094,6 +1106,10 @@ const I18N = {
     engine_pyin: 'pyin',
     engine_crepe: 'CREPE (slow)',
     engine_hint: 'Changing it analyses the bass again',
+    set_repeats: 'Repeats',
+    repeats_off: 'Repeated bars written once, e.g. ×2',
+    repeats_on: 'Bars written: {x} instead of {y}',
+    repeats_none: 'No repeats to shorten in this song',
     set_stem: 'What to extract',
     stem_vocals: 'Vocals and instrumental',
     stem_drums: 'Drums and the rest',
@@ -2201,6 +2217,7 @@ function updateScreen() {
 // staff}, pauzy, tonacja. Widoki: TAB, nuty (klucz basowy, zapis oktawę wyżej, niż brzmi) albo oba.
 // Takty łamią się do szerokości panelu i przeliczają przy zmianie rozmiaru okna.
 let scoreView = 'tab';     // 'tab' | 'staff' | 'both'
+let scoreRepeats = false;  // powtarzające się takty zapisane raz, ze znakami repetycji
 const BEAMS = { eighth: 1, '16th': 2, '32nd': 3 };
 const SHARP_STEPS = [24, 21, 25, 22, 19, 23, 20];  // krzyżyki przy kluczu basowym: F C G D A E H
 const FLAT_STEPS = [20, 23, 19, 22, 18, 21, 17];   // bemole: H E A D G C F
@@ -2250,6 +2267,7 @@ function renderTabView() {
   if (!$('tabOutput').classList.contains('show') || currentMode !== 'bass') return;
   const box = $('tabView');
   scoreLayout = null;
+  updateRepeatsHint();
   if (!tabDataView || !tabDataView.bars) {  // starszy serwer albo brak nut: tekst
     box.innerHTML = '';
     const pre = document.createElement('pre');
@@ -2263,7 +2281,38 @@ function renderTabView() {
   const { svg, layout } = scoreSvg(tabDataView, Math.max(width, 240), view);
   box.innerHTML = svg;
   scoreLayout = layout;
+  updateRepeatsHint();
   decorateScore();
+}
+
+// Takty do narysowania. Powtarzający się fragment (d.repeats z serwera) jest w nich raz: `passes` to takty
+// utworu grane w kolejnych przejściach (null: w tym przejściu takt nie gra, bo jest inne zakończenie).
+function displayBars(d) {
+  const out = [];
+  let b = 0;
+  const plainTo = end => { for (; b < end; b++) out.push({ bar: b, last: b, passes: [b] }); };
+  (scoreRepeats && d.repeats || []).forEach((r, block) => {
+    plainTo(r.bar);
+    if (r.rest) {  // pauza wielotaktowa
+      out.push({ bar: b, last: b + r.rest - 1, passes: [b], rest: r.rest });
+      b += r.rest;
+      return;
+    }
+    const shared = r.len - r.ending, n = r.times, final = b + (n - 1) * r.len;
+    for (let q = 0; q < r.len; q++) {
+      const passes = Array.from({ length: n }, (_, k) => q >= shared && k === n - 1 ? null : b + k * r.len + q);
+      out.push({ bar: b + q, last: Math.max(...passes), passes, block, times: n, open: q === 0, close: q === r.len - 1,
+                 label: q === shared - 1, volta: q < shared ? null
+                   : { text: q > shared ? '' : n > 2 ? `1.–${n - 1}.` : '1.', from: q === shared, to: q === r.len - 1 } });
+    }
+    for (let q = shared; q < r.len; q++) {
+      out.push({ bar: final + q, last: final + q, passes: [...Array(n - 1).fill(null), final + q], block, times: n,
+                 volta: { text: q > shared ? '' : `${n}.`, from: q === shared, to: q === r.len - 1 } });
+    }
+    b += r.len * n;
+  });
+  plainTo(d.bars);
+  return out;
 }
 
 function scoreSvg(d, width, view) {
@@ -2271,7 +2320,7 @@ function scoreSvg(d, width, view) {
   const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const f = v => Math.round(v * 10) / 10;
   const withStaff = view !== 'tab', withTab = view !== 'staff', tabRhythm = view === 'tab';
-  const bpb = d.beats_per_bar, sub = d.subdivision, slots = bpb * sub;
+  const bpb = d.beats_per_bar, sub = d.subdivision, slots = bpb * sub, shown = displayBars(d);
   // pięciolinia potrzebuje trochę miejsca na znaki chromatyczne i pauzy między szesnastkami
   const slotW = rem * (withStaff ? 1.2 : 1.1), barPad = rem * (withStaff ? 1.3 : 0.8), barW = barPad + slots * slotW;
   const staffX = rem * 1.3, clefX = rem * 2.4;
@@ -2284,10 +2333,10 @@ function scoreSvg(d, width, view) {
 
   // takty -> systemy (wiersze); pełne systemy rozciągnięte do szerokości, ostatni nie
   const systems = [];
-  for (let b = 0; b < d.bars;) {
+  for (let b = 0; b < shown.length;) {
     const lx = leadFor(b === 0);
-    const count = Math.min(Math.max(1, Math.floor((width - lx) / barW)), d.bars - b);
-    const full = b + count < d.bars;
+    const count = Math.min(Math.max(1, Math.floor((width - lx) / barW)), shown.length - b);
+    const full = b + count < shown.length;
     systems.push({ first: b, count, lx, w: full ? (width - lx) / count : Math.min(barW, (width - lx) / count) });
     b += count;
   }
@@ -2299,10 +2348,12 @@ function scoreSvg(d, width, view) {
     push(tabBy, n.bar, { ...n, note: true, i });
     (n.tail || []).forEach(t => push(tabBy, t.bar, { ...t, pos: 0, note: true, cont: true, fret: n.fret, string: n.string, pitch: n.pitch, i }));
     if (withStaff) n.pieces.forEach((p, k) => push(staffBy, p.bar, { ...p, note: true, i, k, last: k === n.pieces.length - 1,
+                                                                    over: n.pieces[k + 1]?.bar > p.bar,
                                                                     step: n.staff.step, acc: k ? null : n.staff.acc }));
   });
   d.rests.forEach(r => { push(tabBy, r.bar, { ...r, note: false }); push(staffBy, r.bar, { ...r, note: false }); });
   for (const m of [tabBy, staffBy]) m.forEach(items => items.sort((a, b) => a.pos - b.pos));
+  const itemsOf = (m, g) => g.rest ? [] : m.get(g.bar) || [];
 
   const out = [];
   const yStep = step => (26 - step) * L / 2;   // 26 = A3, górna linia; 22 = D3, środkowa
@@ -2355,9 +2406,22 @@ function scoreSvg(d, width, view) {
   const timeSig = (x, ya, yb, size) => out.push(
     `<text class="t-ts" x="${f(x)}" y="${f(ya)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">${bpb}</text>`,
     `<text class="t-ts" x="${f(x)}" y="${f(yb)}" font-size="${f(size)}" text-anchor="middle" dominant-baseline="central">4</text>`);
-  const barLine = (g, y0, y1) => {
+  // znak repetycji: gruba i cienka kreska z kropkami po stronie powtarzanych taktów (dir 1: |: , -1: :| )
+  const repeatLine = (x, dir, y0, y1, dy) => out.push(
+    `<line class="t-bar-end" x1="${f(x + dir * 1.5)}" y1="${f(y0)}" x2="${f(x + dir * 1.5)}" y2="${f(y1)}"/>`,
+    `<line class="t-bar" x1="${f(x + dir * 5)}" y1="${f(y0)}" x2="${f(x + dir * 5)}" y2="${f(y1)}"/>`,
+    ...[-dy, dy].map(o => `<circle class="t-dot" cx="${f(x + dir * (5 + rem * 0.35))}" cy="${f((y0 + y1) / 2 + o)}" r="${f(rem * 0.14)}"/>`));
+  const barLine = (g, y0, y1, dy) => {
     const xe = g.bx + g.w;
-    if (g.bar === d.bars - 1) {  // podwójna kreska na końcu utworu
+    if (g.open) repeatLine(g.bx, 1, y0, y1, dy);
+    if (g.rest) {  // pauza wielotaktowa: gruba belka, liczba taktów stoi nad nią
+      const xa = g.bx + rem * 1.5, xb = xe - rem * 1.5, ym = (y0 + y1) / 2, cap = rem * 0.6;
+      out.push(`<line class="t-multirest" style="stroke-width:${f(rem * 0.4)}" x1="${f(xa)}" y1="${f(ym)}" x2="${f(xb)}" y2="${f(ym)}"/>`,
+               ...[xa, xb].map(x => `<line class="t-multirest" style="stroke-width:1.5" x1="${f(x)}" y1="${f(ym - cap)}" x2="${f(x)}" y2="${f(ym + cap)}"/>`));
+    }
+    if (g.close) {
+      repeatLine(xe, -1, y0, y1, dy);
+    } else if (g.k === shown.length - 1) {  // podwójna kreska na końcu utworu
       out.push(`<line class="t-bar" x1="${f(xe - 5)}" y1="${f(y0)}" x2="${f(xe - 5)}" y2="${f(y1)}"/>`,
                `<line class="t-bar-end" x1="${f(xe - 1.5)}" y1="${f(y0)}" x2="${f(xe - 1.5)}" y2="${f(y1)}"/>`);
     } else {
@@ -2417,8 +2481,8 @@ function scoreSvg(d, width, view) {
     const ledger = (x, y) => out.push(`<line class="s-ledger" x1="${f(x - L * 0.95)}" y1="${f(y)}" x2="${f(x + L * 0.95)}" y2="${f(y)}"/>`);
 
     geos.forEach((g, k) => {
-      barLine(g, y0, y0 + 4 * L);
-      const items = staffBy.get(g.bar) || [], { groups } = sg[k];
+      barLine(g, y0, y0 + 4 * L, L / 2);
+      const items = itemsOf(staffBy, g), { groups } = sg[k];
       const xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
       const stemX = it => xOf(it.pos) + (it.up ? 1 : -1) * L * 0.56;
       const beamed = new Set(groups.filter(gr => gr.items.length > 1).flatMap(gr => gr.items));
@@ -2453,8 +2517,11 @@ function scoreSvg(d, width, view) {
           if (prev.si === si) out.push(tiePath(prev.x, x - L * 0.75, prev.y, prev.below));
           else out.push(tiePath(prev.x, prev.xEnd + rem * 0.3, prev.y, prev.below), tiePath(sys.lx - rem * 0.7, x - L * 0.75, y, prev.below));
           ties.delete(it.i);
+        } else if (it.k > 0) {  // przy repetycji poprzednia część nuty jest gdzie indziej: sam koniec łuku
+          out.push(tiePath(x - L * 2.4, x - L * 0.75, y, below));
         }
-        if (!it.last) ties.set(it.i, { x: x + L * 0.75, y, below, si, xEnd });
+        if (it.over && shown[g.k + 1]?.bar !== g.bar + 1) out.push(tiePath(x + L * 0.75, Math.min(x + L * 2.4, g.bx + g.w - 2), y, below));
+        else if (!it.last) ties.set(it.i, { x: x + L * 0.75, y, below, si, xEnd });
       }
       for (const gr of groups) {
         const its = gr.items, xs = its.map(stemX), up = its[0].up, by = y0 + its[0].end;
@@ -2498,8 +2565,8 @@ function scoreSvg(d, width, view) {
     if (si === 0) timeSig(tsX, yc - ch3 * 0.25, yc + ch3 * 0.25, ch3 * 0.52);
     out.push(`<line class="t-bar" x1="${f(staffX)}" y1="${f(y0)}" x2="${f(staffX)}" y2="${f(yEnd)}"/>`);
     geos.forEach(g => {
-      barLine(g, y0, yEnd);
-      const items = tabBy.get(g.bar) || [], xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
+      barLine(g, y0, yEnd, d.strings.length % 2 ? S / 2 : S);   // kropki między strunami
+      const items = itemsOf(tabBy, g), xOf = pos => g.bx + g.pad + (pos * sub + 0.5) * g.sw;
       for (const n of items) {
         if (!n.note) continue;
         // nuta trzymana z poprzedniego taktu: próg w nawiasie; poza zakresem stroju: „?” na skrajnej strunie
@@ -2523,7 +2590,19 @@ function scoreSvg(d, width, view) {
     });
   }
 
-  const layout = { bars: [], systems: [], beatsPerBar: bpb, sub, rem };
+  // at / pass: takt utworu -> narysowany takt i numer przejścia; noteOf: nuta utworu -> narysowana nuta
+  const layout = { bars: [], systems: [], beatsPerBar: bpb, sub, rem, at: [], pass: [], noteOf: d.notes.map((_, i) => i) };
+  const notesIn = new Map();
+  d.notes.forEach((n, i) => push(notesIn, n.bar, i));
+  shown.forEach((g, k) => {
+    for (let b = g.bar; g.rest && b <= g.last; b++) { layout.at[b] = k; layout.pass[b] = 0; }
+    g.passes.forEach((b, pass) => {
+      if (b === null) return;
+      layout.at[b] = k;
+      layout.pass[b] = pass;
+      (notesIn.get(b) || []).forEach((i, j) => { layout.noteOf[i] = notesIn.get(g.bar)[j]; });
+    });
+  });
   let y = 0;
   const hdr = tuningHeader(d.tuning, withStaff);
   if (hdr) {
@@ -2532,13 +2611,27 @@ function scoreSvg(d, width, view) {
   }
   systems.forEach((sys, si) => {
     const sysTop = y, xEnd = sys.lx + sys.count * sys.w, scale = sys.w / barW;
-    const geos = Array.from({ length: sys.count }, (_, k) => (
-      { bar: sys.first + k, bx: sys.lx + k * sys.w, w: sys.w, pad: barPad * scale, sw: slotW * scale }));
+    const geos = Array.from({ length: sys.count }, (_, k) => {
+      const g = shown[sys.first + k], pad = barPad * scale + (g.open ? rem * 0.7 : 0);   // miejsce na znak repetycji
+      return { ...g, k: sys.first + k, bx: sys.lx + k * sys.w, w: sys.w, pad, sw: (sys.w - pad - (g.close ? rem * 0.5 : 0)) / slots };
+    });
     // numer taktu nad początkiem pięciolinii: nad pierwszą nutą zasłaniałby go znak „h” / „p”
-    out.push(`<text class="t-num" x="${f(staffX)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${sys.first + 1}</text>`);
-    let yc = sysTop + rem * 1.6, linesTop = null, linesBot = 0;
+    out.push(`<text class="t-num" x="${f(staffX)}" y="${f(sysTop + rem * 1.1)}" font-size="${f(rem * 0.75)}">${geos[0].bar + 1}</text>`);
+    // nad systemem: ×2, zakończenia 1. i 2., liczba pustych taktów
+    const above = (x, anchor, text, extra = '') => out.push(
+      `<text class="t-rep" ${extra} x="${f(x)}" y="${f(sysTop + rem * 1.15)}" font-size="${f(rem * 1.05)}" text-anchor="${anchor}">${text}</text>`);
+    geos.forEach(g => {
+      const xe = g.bx + g.w, yv = sysTop + rem * 0.2;
+      if (g.label) above(xe - rem * 0.2, 'end', `×${g.times}`, `data-block="${g.block}"`);
+      if (g.rest) above(g.bx + g.w / 2, 'middle', g.rest);
+      if (!g.volta) return;
+      out.push(`<path class="t-volta" d="M${f(g.bx + 2)},${f(yv)}${g.volta.from ? `m0,${f(rem * 1.3)}v${f(-rem * 1.3)}` : ''}H${f(xe - 3)}${g.volta.to && g.close ? `v${f(rem * 1.3)}` : ''}"/>`);
+      if (g.volta.text) above(g.bx + rem * 0.5, 'start', g.volta.text);
+    });
+    const marked = geos.some(g => g.label || g.rest || g.volta);
+    let yc = sysTop + rem * (marked ? 2.6 : 1.6), linesTop = null, linesBot = 0;
     if (withStaff) {
-      const sg = geos.map(g => staffGeom(staffBy.get(g.bar) || []));
+      const sg = geos.map(g => staffGeom(itemsOf(staffBy, g)));
       const asc = Math.max(L * 0.6, -Math.min(...sg.map(s => s.top)));
       const desc = Math.max(L * 0.6, Math.max(...sg.map(s => s.bot)) - 4 * L);
       const y0 = yc + asc;
@@ -2640,6 +2733,20 @@ function setScoreView(view) {
 document.querySelectorAll('#viewSwitch button').forEach(b => b.addEventListener('click', () => setScoreView(b.dataset.view)));
 try { setScoreView(localStorage.getItem('basslift_view') || 'tab'); } catch {}
 
+function updateRepeatsHint() {
+  const d = tabDataView, n = (d?.repeats || []).length;
+  $('repeatsHint').textContent = d && !n ? t('repeats_none') : !scoreRepeats || !scoreLayout ? t('repeats_off')
+    : t('repeats_on').replace('{x}', scoreLayout.bars.length).replace('{y}', d.bars);
+}
+$('repeatsToggle').addEventListener('change', e => {
+  scoreRepeats = e.target.checked;
+  try { localStorage.setItem('basslift_repeats', scoreRepeats ? '1' : ''); } catch {}
+  renderTabView();
+  if (scoreLayout) updateCursor('seek');
+});
+try { scoreRepeats = $('repeatsToggle').checked = !!localStorage.getItem('basslift_repeats'); } catch {}
+updateRepeatsHint();
+
 // ─── Odtwarzacz: oryginał / podkład bez basu / bas, kursor na zapisie, pętla, zwolnienie ───
 // Jeden element <audio>; syntezator nut i klik metronomu planowane w Web Audio według czasu nagrania.
 const player = $('playerAudio');
@@ -2649,6 +2756,7 @@ let playerTrack = 'mix';
 let playerWant = 0;             // pozycja do ustawienia, gdy nagranie się wczyta
 let synthOn = false, clickOn = false;
 let playingNote = -1, cursorSys = -1, noteEls = new Map();
+let followHold = 0;             // do kiedy zapis się nie przewija, bo użytkownik przewinął go sam
 const fmtTime = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
 const PLAY_ICON = '<svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg>';
 const PAUSE_ICON = '<svg viewBox="0 0 16 16"><path d="M3.5 2.5h3.2v11H3.5zM9.3 2.5h3.2v11H9.3z"/></svg>';
@@ -2740,7 +2848,7 @@ function seekTo(t) {
   playerWant = Math.max(0, Math.min(t, player.duration || t));  // przed wczytaniem: ustawi to loadedmetadata
   if (player.readyState >= 1) player.currentTime = playerWant;
   followReset();
-  updateCursor(true);
+  updateCursor('seek');
   updatePlayerUi();
 }
 
@@ -2756,7 +2864,7 @@ function playerResync() {
   if (loop && tabDataView && loop.b >= tabDataView.bars) loop = null;
   followReset();
   updateLoopUi();
-  updateCursor(false);
+  updateCursor();
 }
 
 function updatePlayerUi() {
@@ -2804,7 +2912,7 @@ function decorateScore() {
   playingNote = -1;
   cursorSys = -1;
   drawLoop();
-  updateCursor(false);
+  updateCursor(player.paused ? '' : 'seek');
 }
 
 function drawLoop() {
@@ -2812,7 +2920,7 @@ function drawLoop() {
   if (!g || !scoreLayout) return;
   g.innerHTML = '';
   if (!loop) return;
-  scoreLayout.bars.filter(b => b.bar >= loop.a && b.bar <= loop.b).forEach(b => {
+  scoreLayout.bars.filter(inLoop).forEach(b => {
     const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
     r.setAttribute('class', 'p-loop');
     r.setAttribute('x', b.bx);
@@ -2824,42 +2932,73 @@ function drawLoop() {
   });
 }
 
+const inLoop = b => b.rest ? b.bar <= loop.b && b.last >= loop.a : b.passes.some(x => x !== null && x >= loop.a && x <= loop.b);
+
 // x kursora: tuż przed główką / numerem progu nuty, która zaczyna się w tym miejscu
 function barX(b, pos) {
   return Math.min(b.bx + b.pad + (pos * scoreLayout.sub + 0.5) * b.sw - scoreLayout.rem * 0.65, b.bx + b.w - 2);
 }
 
+const playerTime = () => player.readyState >= 1 ? player.currentTime : playerWant;
+
+// scroll: 'follow' — odtwarzanie, grany system zawsze u góry; 'seek' — tylko gdy kursora nie widać; '' — wcale
 function updateCursor(scroll) {
   const cur = document.getElementById('playCursor');
   if (!cur || !scoreLayout || !tabDataView) return;
-  const t = player.readyState >= 1 ? player.currentTime : playerWant, bpb = tabDataView.beats_per_bar;
-  let beat = Math.max(0, timeToBeat(t)), bar = Math.floor(beat / bpb);
-  if (bar >= scoreLayout.bars.length) { bar = scoreLayout.bars.length - 1; beat = (bar + 1) * bpb; }
-  const b = scoreLayout.bars[bar], x = barX(b, beat - bar * bpb);
+  const time = playerTime(), bpb = tabDataView.beats_per_bar;
+  let beat = Math.max(0, timeToBeat(time)), bar = Math.floor(beat / bpb);
+  if (bar >= tabDataView.bars) { bar = tabDataView.bars - 1; beat = (bar + 1) * bpb; }
+  const b = scoreLayout.bars[scoreLayout.at[bar]];
+  const x = barX(b, b.rest ? (beat - b.bar * bpb) / b.rest : beat - bar * bpb);
   cur.setAttribute('x1', x); cur.setAttribute('x2', x);
   cur.setAttribute('y1', b.y0); cur.setAttribute('y2', b.y1);
 
   // grana nuta (wyszukiwanie binarne po początkach)
   const notes = tabDataView.notes;
   let lo = 0, hi = notes.length - 1, idx = -1;
-  while (lo <= hi) { const mid = (lo + hi) >> 1; if (notes[mid].start <= t + 0.02) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
-  if (idx >= 0 && (player.paused || t >= notes[idx].end)) idx = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (notes[mid].start <= time + 0.02) { idx = mid; lo = mid + 1; } else hi = mid - 1; }
+  idx = idx >= 0 && !player.paused && time < notes[idx].end ? scoreLayout.noteOf[idx] : -1;
   if (idx !== playingNote) {
     (noteEls.get(playingNote) || []).forEach(el => el.classList.remove('playing'));
     (noteEls.get(idx) || []).forEach(el => el.classList.add('playing'));
     playingNote = idx;
   }
 
-  // zapis przewija się za kursorem, gdy ten przejdzie do niewidocznego systemu
-  if (scroll && b.sys !== cursorSys) {
-    const box = $('tabView'), svg = box.querySelector('svg');
-    const top = svg.offsetTop + b.top, bottom = svg.offsetTop + b.bottom;
-    if (top < box.scrollTop || bottom > box.scrollTop + box.clientHeight) {
-      box.scrollTo({ top: Math.max(0, top - box.clientHeight * 0.15), behavior: 'smooth' });
-    }
+  // repetycja: podczas grania „×4” pokazuje, które to przejście (2/4)
+  const now = player.paused || b.block == null ? '' : `${b.block}:${scoreLayout.pass[bar] + 1}/${b.times}`;
+  if (now !== cur.dataset.now) {
+    cur.dataset.now = now;
+    $('tabView').querySelectorAll('.t-rep[data-block]').forEach(el => {
+      const on = now.startsWith(el.dataset.block + ':');
+      el.textContent = on ? now.split(':')[1] : '×' + scoreLayout.bars.find(x => x.block === +el.dataset.block).times;
+      el.classList.toggle('now', on);
+    });
   }
+
+  if (scroll && (scroll === 'seek' || b.sys !== cursorSys) && !(scroll === 'follow' && Date.now() < followHold)) scrollToSystem(b, scroll);
   cursorSys = b.sys;
 }
+
+// Grany system u góry, kolejne pod nim. Pętla albo repetycja, która mieści się na ekranie, stoi w miejscu,
+// zamiast skakać przy każdym powtórzeniu. Pozycje z prostokątów: elementy SVG nie mają offsetTop.
+function scrollToSystem(b, mode) {
+  const box = $('tabView'), svg = box.querySelector('svg'), { systems, bars, rem } = scoreLayout;
+  const page = getComputedStyle(box).overflowY === 'visible';   // telefon poziomo: przewija się cała strona
+  const scroller = page ? document.scrollingElement : box;
+  const height = page ? innerHeight - document.querySelector('.bar').offsetHeight : box.clientHeight;
+  const offset = svg.getBoundingClientRect().top - (page ? 0 : box.getBoundingClientRect().top);
+  let first = b.sys, last = b.sys;
+  const together = loop?.on && inLoop(b) ? bars.filter(inLoop) : b.block != null ? bars.filter(x => x.block === b.block) : [b];
+  const from = together[0].sys, to = together[together.length - 1].sys;
+  if (systems[to].bottom - systems[from].top <= height) { first = from; last = to; }
+  const visible = offset + systems[first].top >= -1 && offset + systems[last].bottom <= height + 1;
+  if (visible && (mode === 'seek' || last > first)) return;
+  scroller.scrollTo({ top: scroller.scrollTop + offset + (first ? systems[first].top - rem * 0.5 : -rem * 2),
+                      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+['wheel', 'touchmove'].forEach(ev => window.addEventListener(ev, e => {
+  if (e.target.closest?.('#tabView')) followHold = Date.now() + 4000;   // chwila na rozejrzenie się po zapisie
+}, { passive: true }));
 
 let playerRaf = null;
 function playerFrame() {
@@ -2868,7 +3007,7 @@ function playerFrame() {
     const [a, b] = loopTimes();
     if (player.currentTime >= b - 0.01) { player.currentTime = a; followReset(); }
   }
-  updateCursor(true);
+  updateCursor('follow');
   updatePlayerUi();
   playerRaf = requestAnimationFrame(playerFrame);
 }
@@ -2945,15 +3084,17 @@ player.addEventListener('play', () => {
   clearInterval(followTimer);
   followTimer = setInterval(followTick, 25);
   if (!playerRaf) playerRaf = requestAnimationFrame(playerFrame);
+  followHold = 0;
+  updateCursor('seek');
   updatePlayerUi();
 });
 player.addEventListener('pause', () => {
   clearInterval(followTimer);
   followReset();
-  updateCursor(false);
+  updateCursor();
   updatePlayerUi();
 });
-player.addEventListener('seeked', () => { followReset(); updateCursor(true); updatePlayerUi(); });
+player.addEventListener('seeked', () => { followReset(); updateCursor('seek'); updatePlayerUi(); });
 player.addEventListener('ratechange', followReset);
 player.addEventListener('timeupdate', () => { if (player.paused) updatePlayerUi(); });
 player.addEventListener('durationchange', updatePlayerUi);
@@ -3016,7 +3157,23 @@ function scoreHit(e) {
   const sub = scoreLayout.sub, bpb = scoreLayout.beatsPerBar;
   const slot = Math.round((x - b.bx - b.pad) / b.sw - 0.5);
   const pos = Math.max(0, Math.min(bpb * sub - 1, slot)) / sub;
-  return { bar: b.bar, pos, x, y };
+  return { k: scoreLayout.bars.indexOf(b), pos, x, y };
+}
+
+// Narysowane takty p..q -> takty utworu. Wewnątrz repetycji: przejście, które właśnie gra, a jeśli kursor jest
+// gdzie indziej, pierwsze. Zaznaczenie wychodzące poza repetycję: cała, gdy zaznaczono ją od początku (do końca),
+// inaczej ostatnie (pierwsze) przejście, żeby pętla grała dokładnie zaznaczone takty.
+function playedBars(p, q) {
+  const A = scoreLayout.bars[Math.min(p, q)], B = scoreLayout.bars[Math.max(p, q)];
+  if (A.block != null && A.block === B.block) {
+    const bar = Math.min(tabDataView.bars - 1, Math.max(0, Math.floor(timeToBeat(playerTime() + 0.01) / tabDataView.beats_per_bar)));
+    const both = A.passes.map((x, i) => x !== null && B.passes[i] !== null ? i : -1).filter(i => i >= 0);
+    const now = scoreLayout.bars[scoreLayout.at[bar]].block === A.block ? scoreLayout.pass[bar] : 0;
+    const i = both.includes(now) ? now : both[0];
+    if (i !== undefined) return [A.passes[i], B.passes[i]];
+  }
+  const whole = B.block == null || scoreLayout.bars[Math.max(p, q) + 1]?.block !== B.block;
+  return [A.open ? A.bar : A.passes.findLast(x => x !== null), whole ? B.last : B.passes.find(x => x !== null)];
 }
 
 let scoreDrag = null;
@@ -3027,7 +3184,8 @@ $('tabView').addEventListener('mousedown', e => {
   e.preventDefault();
   if (e.shiftKey) {
     const from = loop ? loop.a : Math.floor(timeToBeat(player.currentTime + 0.01) / tabDataView.beats_per_bar);
-    setLoop(from, h.bar);
+    const [a, b] = playedBars(h.k, h.k);
+    setLoop(Math.min(from, a), Math.max(from, b));
     return;
   }
   scoreDrag = { start: h, moved: false };
@@ -3036,9 +3194,10 @@ window.addEventListener('mousemove', e => {
   if (!scoreDrag) return;
   const h = scoreHit(e);
   if (!h) return;
-  if (h.bar !== scoreDrag.start.bar || Math.hypot(h.x - scoreDrag.start.x, h.y - scoreDrag.start.y) > 8) scoreDrag.moved = true;
+  if (h.k !== scoreDrag.start.k || Math.hypot(h.x - scoreDrag.start.x, h.y - scoreDrag.start.y) > 8) scoreDrag.moved = true;
   if (scoreDrag.moved) {
-    loop = { a: Math.min(scoreDrag.start.bar, h.bar), b: Math.max(scoreDrag.start.bar, h.bar), on: true };
+    const [a, b] = playedBars(scoreDrag.start.k, h.k);
+    loop = { a, b, on: true };
     updateLoopUi();
   }
 });
@@ -3047,13 +3206,14 @@ window.addEventListener('mouseup', () => {
   const { start, moved } = scoreDrag;
   scoreDrag = null;
   if (moved) { setLoop(loop.a, loop.b); return; }
-  const bpb = tabDataView.beats_per_bar;
-  if (loop?.on && (start.bar < loop.a || start.bar > loop.b)) { loop.on = false; updateLoopUi(); }  // skok poza pętlę ją wyłącza
-  seekTo(Math.max(0, beatToTime(start.bar * bpb + start.pos) - 0.02));
+  const bpb = tabDataView.beats_per_bar, g = scoreLayout.bars[start.k];
+  const beat = g.rest ? g.bar * bpb + start.pos * g.rest : playedBars(start.k, start.k)[0] * bpb + start.pos, bar = Math.floor(beat / bpb);
+  if (loop?.on && (bar < loop.a || bar > loop.b)) { loop.on = false; updateLoopUi(); }  // skok poza pętlę ją wyłącza
+  seekTo(Math.max(0, beatToTime(beat) - 0.02));
 });
 $('tabView').addEventListener('dblclick', e => {
   const h = scoreHit(e);
-  if (h) setLoop(h.bar, h.bar);
+  if (h) setLoop(...playedBars(h.k, h.k));
 });
 
 // Spacja: odtwarzanie, ←/→: takt wstecz / dalej (poza polami formularza)

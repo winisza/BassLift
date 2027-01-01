@@ -190,10 +190,12 @@ The window works like a desktop app: your library in a sidebar, the song filling
 
 The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. The *Save* menu has everything: copy the tab as text, .txt, MusicXML, MIDI, isolated bass and backing without bass (WAV).
 
+The *Repeats* switch in *Tuning and notation* writes repeated bars once, as in printed music: repeat signs with `×2`, first and second endings, multi-bar rests. Bars are folded when their notes and note starts are the same; during playback the label shows the current pass (`2/4`). Exported files always contain every bar.
+
 **Practice player** at the bottom:
 
 - track: original, backing without bass (play along), or the isolated bass;
-- a cursor follows the music and highlights the note being played; click anywhere in the score to jump there;
+- a cursor follows the music and highlights the note being played, and the score scrolls with it (scroll by hand and it waits 4 seconds); click anywhere in the score to jump there;
 - drag across bars to loop them (Shift+click extends the loop, double-click loops one bar, click outside or Esc to clear);
 - tempo 50–120% without changing pitch;
 - *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click with the song* in the metronome menu adds a click on the detected beats.
