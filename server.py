@@ -294,6 +294,17 @@ def library_open(
         raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
 
 
+@app.post("/api/library/{entry_id}/rename", dependencies=LOCAL_ONLY)
+def library_rename(entry_id: str, title: str = Form(...)):
+    title = " ".join(title.split())
+    if not 0 < len(title) <= 200:
+        raise HTTPException(400, "Nazwa utworu: od 1 do 200 znaków")
+    meta = library.rename(entry_id, title)
+    if meta is None:
+        raise HTTPException(404, "Tego utworu nie ma już w bibliotece")
+    return meta
+
+
 @app.get("/api/library/{entry_id}/original", dependencies=LOCAL_ONLY)
 def library_original(entry_id: str):
     try:

@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Repeats**: a switch in *Tuning and notation* writes repeated bars once, like printed music: repeat signs with `×2`, `×3`…, first and second endings, and multi-bar rests. Only bars with the same notes at the same places are folded (note lengths may differ). During playback the label counts the passes (`2/4`), and the cursor, loops and clicks work on the folded score. Off by default; exported files are not changed. `tab_data` has `repeats`
+- **Song names can be changed at any time**: double-click the name, as in Finder, in the song header, in the library, before the transcription starts or while it runs. Enter or a click elsewhere saves, Esc cancels, F2 starts from the keyboard. The name is used for exported files and kept when the same recording is added again; the library still shows the original file name in the tooltip and finds songs by both. API: `POST /api/library/{id}/rename`, results have `title`
+
+### Changed
+
+- **Song header**: tempo, time signature and key stand out in one common style, note count and length stay quiet. A recording that is not at A=440 shows a small tuner scale with the offset in cents; the tooltip gives the pitch in Hz
 
 ### Fixed
 

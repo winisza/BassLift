@@ -188,6 +188,8 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 The window works like a desktop app: your library in a sidebar, the song filling the rest of the window, the player and metronome in one bar at the bottom — no page scrolling. Click *New song* or drop a file anywhere on the window, check the separation and tuning, and make the tab; the previous result stays one click away. The progress screen shows the real progress of separation and pitch tracking.
 
+Double-click a song name to change it, as in Finder: in the song header, in the library, before the transcription or while it runs (Enter saves, Esc cancels, F2 from the keyboard). The header shows tempo, time signature and key; when the recording is not at A=440, a small tuner scale shows how far off it is, so you can tune your bass to it.
+
 The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. The *Save* menu has everything: copy the tab as text, .txt, MusicXML, MIDI, isolated bass and backing without bass (WAV).
 
 The *Repeats* switch in *Tuning and notation* writes repeated bars once, as in printed music: repeat signs with `×2`, first and second endings, multi-bar rests. Bars are folded when their notes and note starts are the same; during playback the label shows the current pass (`2/4`). Exported files always contain every bar.
@@ -239,6 +241,7 @@ POST /api/jobs/{job_id}/retranscribe  → new job with other settings (threshold
                                         exports) — reuses separation and analysis, no Demucs re-run
 GET  /api/library                     → {entries: [{id, name, opened, size, settings, summary}], used, limit} (bytes)
 POST /api/library/{id}/open           → job from the library (same settings form as retranscribe) → {job_id}
+POST /api/library/{id}/rename         → change the song name (form: title); the file name stays
 GET  /api/library/{id}/original       → the original recording (player)
 DELETE /api/library/{id}              → remove a song from the library
 POST /api/library/limit               → set the size limit (form: limit_gb)

@@ -291,6 +291,14 @@
   .screen-work .card { animation: appear 0.3s var(--ease) 0.25s both; }  /* otwarcie z biblioteki trwa krócej: bez mignięcia */
   @keyframes appear { from { opacity: 0; } }
   .card h1 { font-size: var(--f-big); line-height: 1.33; font-weight: 500; overflow-wrap: anywhere; }
+
+  /* Nazwa utworu: dwuklik zamienia ją na pole w tym samym miejscu, jak w Finderze */
+  .name { display: block; width: fit-content; max-width: 100%; margin: 0 calc(-1 * var(--s1)); padding: 0 var(--s1); border-radius: var(--r-s); text-align: left; overflow-wrap: inherit; cursor: text; transition: background-color 0.15s var(--ease); }
+  .name:hover { background: var(--bg2); }
+  .name[hidden], .lib-main[hidden] { display: none; }
+  input[type=text].name-input { display: block; width: calc(100% + 2 * var(--s1) + 2px); height: 1.4em; margin: 0 calc(-1 * var(--s1) - 1px); padding: 0 var(--s1);
+    background: var(--bg); border: 1px solid var(--accent); border-radius: var(--r-s); outline: 2px solid var(--accent-soft); outline-offset: 0; }
+  .lib-main input[type=text].name-input { height: 1.54em; }
   .card .lead { margin-top: var(--s1); color: var(--text2); }
   .drop { margin-top: var(--s6); padding: var(--s8) var(--s6); border: 1px dashed var(--line2); border-radius: var(--r-l); text-align: center; color: var(--text2); }
   .drop .btn { margin-bottom: var(--s3); }
@@ -324,12 +332,25 @@
   /* Wynik każdego trybu ma własny obszar — przełączenie zakładki nie kasuje drugiego */
   .tab-output { display: none; flex: 1; min-height: 0; }
   .content[data-screen="result"]:not(.vocal) #tabOutput.show, .content[data-screen="result"].vocal #splitOutput.show { display: flex; }
-  .result-main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .result-main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; container-type: inline-size; }
 
   .song-head { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s3); padding: var(--s3) var(--s6); border-bottom: 1px solid var(--line); }
-  .song-title { flex: 1 1 14rem; min-width: 0; }
-  .song-title h1 { font-size: var(--f-title); line-height: 1.4; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .song-meta { color: var(--text2); font-variant-numeric: tabular-nums; }
+  .song-title { flex: 1 1 12rem; min-width: 0; }
+  .song-title h1 { font-size: var(--f-title); line-height: 1.4; font-weight: 500; }
+  .song-title .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .song-meta { color: var(--text2); }
+  /* Parametry utworu: jeden styl, kreska między nimi. Lewa kreska każdego wiersza wypada poza przycięcie */
+  .song-facts { --cut: calc(var(--s3) + 1px); flex: 0 0 calc(100% + var(--cut)); display: flex; flex-wrap: wrap; row-gap: var(--s1); margin-left: calc(-1 * var(--cut)); clip-path: inset(0 0 0 var(--cut));
+    color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .fact { display: flex; align-items: center; gap: var(--s1); height: var(--s6); padding: 0 var(--s3); border-left: 1px solid var(--line2); }
+  .fact b { font-size: calc(16rem / 13); font-weight: 500; color: var(--text); }
+  /* Skala stroika: środek to A=440, wskazówka to strój nagrania, między nimi odchyłka */
+  .tuner { width: calc(112rem / 13); height: var(--s6); margin-right: var(--s1); }
+  .tuner line { stroke: var(--text3); }
+  .tuner .zero { stroke: var(--text); }
+  .tuner rect { fill: var(--accent); }
+  .tuner .off { opacity: 0.24; }
+  .tuner text { fill: var(--text2); font: 11px var(--sans); text-anchor: middle; }
   .song-warn { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s4); color: var(--red); }
   .song-warn:empty { display: none; }
   .song-warn button { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
@@ -442,6 +463,10 @@
 
   #libToggle { display: none; }
 
+  @container (max-width: 680px) {  /* obok otwarty panel: nazwa utworu ważniejsza niż podpis przycisku */
+    .song-head .wide-label { display: none; }
+  }
+
   /* ─── Węższe okno: podpisy przy ikonach znikają ─── */
   @media (max-width: 1120px) {
     .wide-label { display: none; }
@@ -462,7 +487,8 @@
     .app.lib-open .sidebar { display: flex; }
     .screen { padding: var(--s5) var(--s4); }
     .notice, .error-box { padding-left: var(--s4); padding-right: var(--s4); }
-    .song-title { flex-basis: 100%; }
+    .song-title { flex-basis: 100%; order: -2; }
+    .song-facts { order: -1; }
     .song-head #viewSwitch { margin-right: auto; }
     /* ustawienia wjeżdżają od dołu, żeby nad nimi było widać nuty */
     .inspector { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; width: auto; max-height: 62%; border-left: none; border-top: 1px solid var(--line2); border-radius: var(--r-l) var(--r-l) 0 0; box-shadow: var(--shadow); }
@@ -581,7 +607,7 @@ terminal: python run.py</div>
 
     <div class="screen screen-file">
       <div class="card">
-        <h1 id="fileName"></h1>
+        <h1><button class="name" id="fileName"></button></h1>
         <p class="lead" id="fileSize"></p>
         <div class="track preview" id="inputPlayer">
           <button class="play-btn"></button>
@@ -626,7 +652,7 @@ terminal: python run.py</div>
 
     <div class="screen screen-work">
       <div class="card">
-        <h1 id="workTitle"></h1>
+        <h1><button class="name" id="workTitle"></button></h1>
         <p class="lead" data-i18n="empty_working">Analiza nagrania</p>
         <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
         <div class="step-list" id="stepList"></div>
@@ -636,7 +662,7 @@ terminal: python run.py</div>
     <div class="tab-output" id="tabOutput">
       <div class="result-main">
         <div class="song-head">
-          <div class="song-title"><h1 id="songTitle"></h1><div class="song-meta" id="tabMeta"></div></div>
+          <div class="song-title"><h1><button class="name" id="songTitle"></button></h1></div>
           <div class="seg" id="viewSwitch">
             <button data-view="tab" class="active">TAB</button>
             <button data-view="staff" data-i18n="view_staff">Nuty</button>
@@ -656,6 +682,7 @@ terminal: python run.py</div>
               <button class="menu-item" id="downloadBackingBtn" style="display:none"><span data-i18n="btn_download_backing">Podkład bez basu</span><span class="ext">WAV</span></button>
             </div>
           </div>
+          <div class="song-facts" id="tabMeta"></div>
           <div class="song-warn" id="tabWarn"></div>
           <div class="recalc" id="recalc"><div class="progress-bar" id="recalcBar"></div></div>
         </div>
@@ -711,7 +738,7 @@ terminal: python run.py</div>
     <div class="tab-output" id="splitOutput">
       <div class="result-main">
         <div class="song-head">
-          <div class="song-title"><h1 id="splitTitle"></h1><div class="song-meta" id="splitMeta"></div></div>
+          <div class="song-title"><h1><button class="name" id="splitTitle"></button></h1><div class="song-meta" id="splitMeta"></div></div>
         </div>
         <div class="tracks">
           <div class="track" id="outputPlayerTarget">
@@ -831,6 +858,7 @@ let tabData = null;
 let lastJobId = null;   // zadanie, którego analizę da się przeliczyć z innymi ustawieniami
 let jobRunning = false;
 let jobName = '';           // nagranie, nad którym trwa praca (ekran postępu)
+let jobRename = () => {};   // zapisuje nazwę zmienioną w trakcie pracy
 let retranscribeRunning = false;
 let composing = { bass: false, vocal: false };  // „Nowy utwór”: wybór pliku mimo gotowego wyniku
 let fileDone = { bass: null, vocal: null };     // plik, z którego w danym trybie jest już wynik
@@ -852,7 +880,10 @@ let scoreLayout = null;     // położenie taktów i systemów: kursor odtwarzan
 let loop = null;            // pętla odtwarzacza { a, b, on } — takty od 0
 let currentMode = 'bass';   // 'bass' | 'vocal'
 let jobMode = null;         // tryb, w którym uruchomiono trwające zadanie
-let resultFile = { bass: '', vocal: '' };  // nazwa pliku, z którego powstał wynik
+let nameEdit = null;        // otwarte pole zmiany nazwy
+let libClick = {};          // ostatnie kliknięcie na liście: rozpoznaje dwuklik
+let libPressed = false, libStale = false;  // przycisk myszy wciśnięty na liście; lista czeka na odświeżenie
+let resultTitle = { bass: '', vocal: '' };  // nazwa utworu przy wyniku
 // Stroje basu: struny od najgrubszej. Etykiety w i18n (tuning_<id>)
 const TUNINGS = [
   { id: 'std', notes: ['E', 'A', 'D', 'G'] },
@@ -1002,7 +1033,9 @@ const I18N = {
     name_no_bass: 'Reszta bez basu',
     name_no_drums: 'Reszta bez perkusji',
     name_no_other: 'Reszta',
-    meta_rec_tuning: 'nagranie {x} centów od A=440',
+    fact_tempo: 'Tempo', fact_meter: 'Metrum', fact_key: 'Tonacja',
+    fact_pitch: 'Strój nagrania: {x} centów od A=440, czyli A={hz} Hz. Podstrój bas tak samo, żeby grać razem z nagraniem',
+    rename_hint: 'Kliknij dwukrotnie, aby zmienić nazwę', rename_label: 'Nazwa utworu',
     sec_metronome: 'Metronom',
     metro_own: 'Osobny metronom',
     metro_start: 'Start',
@@ -1156,7 +1189,9 @@ const I18N = {
     name_no_bass: 'Rest without bass',
     name_no_drums: 'Rest without drums',
     name_no_other: 'Rest',
-    meta_rec_tuning: 'recording {x} cents from A=440',
+    fact_tempo: 'Tempo', fact_meter: 'Time signature', fact_key: 'Key',
+    fact_pitch: 'Recording pitch: {x} cents from A=440, so A={hz} Hz. Tune your bass the same way to play along',
+    rename_hint: 'Double-click to rename', rename_label: 'Song name',
     sec_metronome: 'Metronome',
     metro_own: 'Separate metronome',
     metro_start: 'Start',
@@ -1319,6 +1354,12 @@ fileInput.addEventListener('change', e => {
 });
 
 function songName(name) { return (name || '').replace(/\.[^.]+$/, ''); }
+// Nazwa utworu: nadana przez użytkownika (`title` przy pliku i wpisie biblioteki) albo z nazwy pliku
+function titleOf(x) { return x.title || songName(x.name); }
+function showName(id, title) {
+  $(id).textContent = title;
+  $(id).title = `${title}\n${t('rename_hint')}`;
+}
 function pendingFile(mode = currentMode) { return selectedFile && fileDone[mode] !== selectedFile ? selectedFile : null; }
 
 function setFile(f) {
@@ -1554,13 +1595,14 @@ function settingsForm(st) {
 // Run
 // Zadanie z paskiem postępu: nowy wynik zastępuje tylko wynik bieżącego trybu,
 // a po błędzie poprzedni zostaje (w całości: nuty, odtwarzacz, pliki do zapisu)
-async function withJob(name, run) {
+async function withJob(name, run, rename) {
   showError('');
   stopAllAudio();
   jobRunning = true;
   jobResult = false;
   jobMode = currentMode;
-  jobName = songName(name);
+  jobName = name;
+  jobRename = rename;
   updateScreen();
   try {
     await run($('backendUrl').value.trim());
@@ -1572,10 +1614,13 @@ async function withJob(name, run) {
   }
 }
 
-$('runBtn').addEventListener('click', () => withJob(selectedFile.name, async url => {
-  if (currentMode === 'vocal') await runVocalSplit(url);
-  else await runBassExtract(url);
-}));
+$('runBtn').addEventListener('click', () => {
+  const file = selectedFile;
+  withJob(titleOf(file), async url => {
+    if (currentMode === 'vocal') await runVocalSplit(url);
+    else await runBassExtract(url);
+  }, title => { file.title = title; });
+});
 
 async function runBassExtract(url) {
   const st = formSettings(), model = $('demucsModel').value, fd = settingsForm(st);
@@ -1593,13 +1638,14 @@ async function runBassExtract(url) {
     const data = await pollJob(url, job_id);
     await finishProgress(['sep', 'midi', 'tab']);
     lastJobId = data.job_id;
-    resultFile.bass = file.name;
+    resultTitle.bass = file.title || data.title || titleOf(file);
     fileDone.bass = file;
     requestedModel = model;
     jobResult = true;
     openSettings(st);
     playerNewSong(data, mixUrl);
     showTab(data);
+    if (file.title && file.title !== data.title) await renameSong(data.library_id, file.title);
     loadLibrary();
   } catch (e) {
     URL.revokeObjectURL(mixUrl);
@@ -1621,7 +1667,7 @@ async function runVocalSplit(url) {
     const { job_id } = await apiJson(await fetch(url + '/api/jobs', { method: 'POST', body: fd }));
     const data = await pollJob(url, job_id);
     await finishProgress(['sep']);
-    resultFile.vocal = file.name;
+    resultTitle.vocal = titleOf(file);
     fileDone.vocal = file;
     jobResult = true;
     showSplit(data, url);
@@ -1771,7 +1817,12 @@ function foldText(s) { return s.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
 function renderLibrary() {
   const box = $('libList');
   if (!box) return;
-  const active = lastTabResult?.library_id;
+  const open = currentMode === 'bass' && ['result', 'work'].includes(screenNow()) ? lastTabResult?.library_id : null;
+  libStale = libPressed || !!nameEdit?.inList;  // podmiana elementów zgubiłaby kliknięcie albo pole z nazwą
+  if (libStale) {
+    [...box.children].forEach(el => el.classList.toggle('active', !!open && el.dataset.id === open));
+    return;
+  }
   const q = foldText($('libFilter').value.trim());
   $('libFilter').style.display = library.entries.length > 6 ? '' : 'none';
   const gb = library.limit / 1024 ** 3, sel = $('libLimit');
@@ -1779,7 +1830,7 @@ function renderLibrary() {
   if (gb && ![...sel.options].some(o => +o.value === gb)) sel.add(new Option(`${+gb.toFixed(1)} GB`, String(gb)));
   sel.value = String(gb || 3);
   box.innerHTML = '';
-  const shown = library.entries.filter(e => !q || foldText(e.name || '').includes(q));
+  const shown = library.entries.filter(e => !q || foldText(`${e.title || ''} ${e.name || ''}`).includes(q));
   if (!library.entries.length) {
     box.innerHTML = `<div class="lib-empty">${t('lib_empty')}</div>`;
     return;
@@ -1792,18 +1843,125 @@ function renderLibrary() {
                  sm.key && sm.notes >= 8 ? keyName(sm.key) : '',
                  tuning.length && tuningPreset(tuning)?.id !== 'std' ? tuningLabel(tuning) : ''].filter(Boolean);
     const item = document.createElement('div');
-    item.className = 'lib-item' + (e.id === active && currentMode === 'bass' && ['result', 'work'].includes(screenNow()) ? ' active' : '');
-    item.title = `${e.name}\n${t('lib_open')} · ${new Date((e.opened || 0) * 1000).toLocaleString(currentLang)} · ${fmtSize(e.size)}`;
+    item.className = 'lib-item' + (e.id === open ? ' active' : '');
+    item.dataset.id = e.id;
+    item.title = `${e.name}\n${t('rename_hint')}\n${t('lib_open')} · ${new Date((e.opened || 0) * 1000).toLocaleString(currentLang)} · ${fmtSize(e.size)}`;
     item.innerHTML = `<button class="lib-main"><span class="lib-name"></span><span class="lib-sub"></span></button><button class="lib-del">${icon('x')}</button>`;
-    item.querySelector('.lib-name').textContent = songName(e.name);
+    item.querySelector('.lib-name').textContent = titleOf(e);
     item.querySelector('.lib-sub').textContent = sub.join(' · ');
     const del = item.querySelector('.lib-del');
     del.title = t('lib_delete');
-    del.setAttribute('aria-label', `${t('lib_delete')}: ${songName(e.name)}`);
+    del.setAttribute('aria-label', `${t('lib_delete')}: ${titleOf(e)}`);
     del.addEventListener('click', () => deleteFromLibrary(e, del));
-    item.querySelector('.lib-main').addEventListener('click', () => openFromLibrary(e));
+    item.querySelector('.lib-main').addEventListener('click', ev => {
+      // pierwsze kliknięcie od razu otwiera i odświeża listę, więc dwuklik rozpoznajemy po utworze, nie po elemencie
+      const again = ev.detail > 0 && libClick.id === e.id && ev.timeStamp - libClick.at < 500;
+      libClick = { id: e.id, at: ev.timeStamp };
+      if (again) renameInList(e.id);
+      else openFromLibrary(e);
+    });
     box.appendChild(item);
   });
+}
+
+// ── Zmiana nazwy w miejscu, jak w Finderze: dwuklik albo F2, Enter lub kliknięcie obok zapisuje, Esc cofa ──
+function editName(anchor, value, save, { slot = null, draft = null, byKey = false } = {}) {
+  nameEdit?.done(true);
+  const input = document.createElement('input');
+  Object.assign(input, { type: 'text', className: 'name-input', value: draft?.text ?? value, maxLength: 200, spellcheck: false, autocomplete: 'off' });
+  input.setAttribute('aria-label', t('rename_label'));
+  if (slot) slot.prepend(input);
+  anchor.hidden = true;
+  anchor.after(slot || input);
+  const done = ok => {
+    if (nameEdit?.input !== input) return;
+    nameEdit = null;
+    const title = input.value.trim().replace(/\s+/g, ' ');
+    (slot || input).remove();
+    anchor.hidden = false;
+    if (ok && title && title !== value) save(title);
+    if (slot && libStale) renderLibrary();
+    if (byKey) (slot ? $('libList').querySelector(`[data-id="${slot.dataset.for}"] .lib-main`) : anchor)?.focus();
+  };
+  nameEdit = { input, done, inList: !!slot, anchor };
+  input.addEventListener('blur', () => done(true));
+  input.addEventListener('keydown', e => {
+    if (e.isComposing || !['Enter', 'Escape'].includes(e.key) || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    e.stopPropagation();
+    done(e.key === 'Enter');
+  });
+  input.focus();
+  if (draft) input.setSelectionRange(draft.from, draft.to);
+  else input.select();
+}
+
+const NAMES = {
+  songTitle: [() => resultTitle.bass, v => renameSong(lastTabResult.library_id, v)],
+  splitTitle: [() => resultTitle.vocal, v => { resultTitle.vocal = v; renderSplit(); }],
+  fileName: [() => titleOf(selectedFile), v => { selectedFile.title = v; updateScreen(); }],
+  workTitle: [() => jobName, v => { jobName = v; jobRename(v); updateScreen(); }],
+};
+// Naciśnięcie myszy poza polem kończy zmianę nazwy także tam, gdzie fokus nie przechodzi (zapis nutowy)
+window.addEventListener('mousedown', e => {
+  libPressed = $('libList').contains(e.target) && e.target !== nameEdit?.input;
+  if (nameEdit && e.target !== nameEdit.input) nameEdit.done(true);
+}, true);
+window.addEventListener('mouseup', () => setTimeout(() => {  // po obsłudze kliknięcia
+  libPressed = false;
+  if (libStale) renderLibrary();
+}), true);
+function startRename(id, opts) { editName($(id), NAMES[id][0](), NAMES[id][1], opts); }
+Object.keys(NAMES).forEach(id => {
+  $(id).addEventListener('dblclick', () => startRename(id));
+  $(id).addEventListener('click', e => { if (!e.detail) startRename(id, { byKey: true }); });  // Enter na nazwie
+  $(id).addEventListener('keydown', e => { if (e.key === 'F2') startRename(id, { byKey: true }); });
+});
+
+function renameInList(id, byKey = false) {
+  const entry = library.entries.find(x => x.id === id), main = $('libList').querySelector(`[data-id="${id}"] .lib-main`);
+  if (!entry || !main) return;
+  const slot = document.createElement('div');
+  slot.className = 'lib-main';
+  slot.dataset.for = id;
+  slot.append(main.querySelector('.lib-sub').cloneNode(true));
+  editName(main, titleOf(entry), v => renameSong(id, v), { slot, byKey });
+}
+$('libList').addEventListener('keydown', e => {
+  const item = e.key === 'F2' && e.target.closest('.lib-item');
+  if (item) renameInList(item.dataset.id, true);
+});
+
+// Praca skończyła się w trakcie pisania nazwy: pole przechodzi do nagłówka wyniku z tym, co już wpisano
+function moveNameEdit(now) {
+  if (!nameEdit || nameEdit.inList) return;
+  const { input, done, anchor } = nameEdit, draft = { text: input.value, from: input.selectionStart, to: input.selectionEnd };
+  if (now !== 'result' || anchor !== $('workTitle')) { done(true); return; }
+  done(false);
+  startRename(currentMode === 'bass' ? 'songTitle' : 'splitTitle', { draft });
+}
+
+// Nowa nazwa widoczna od razu; gdy zapis się nie uda, wraca poprzednia. Utwór spoza biblioteki ma ją do zamknięcia
+async function renameSong(id, title) {
+  const isOpen = () => !!lastTabResult && (lastTabResult.library_id || null) === (id || null);
+  const show = v => {
+    const entry = library.entries.find(x => x.id === id);
+    if (entry) entry.title = v;
+    if (isOpen()) { resultTitle.bass = v; showName('songTitle', v); }
+    renderLibrary();
+  };
+  const entry = library.entries.find(x => x.id === id), before = entry ? titleOf(entry) : resultTitle.bass;
+  show(title);
+  if (!id) return;
+  const fd = new FormData();
+  fd.append('title', title);
+  try {
+    await apiJson(await fetch($('backendUrl').value.trim() + `/api/library/${id}/rename`, { method: 'POST', body: fd }));
+  } catch (e) {
+    if (e.status === 404 && isOpen()) return;  // usunięty z biblioteki, ale wciąż otwarty
+    show(before);
+    showError(t('err_prefix') + e.message);
+  }
 }
 
 // Pierwsze kliknięcie krzyżyka pyta („Usunąć?”), drugie usuwa; odejście myszą anuluje
@@ -1876,7 +2034,7 @@ function openFromLibrary(entry) {
   }
   clearTimeout(retranscribeTimer);
   const st = fullSettings(entry.settings);
-  return withJob(entry.name, async url => {
+  return withJob(titleOf(entry), async url => {
     renderSteps('sep', [], null, t('step_library'));
     setProgress(2);
     try {
@@ -1885,7 +2043,7 @@ function openFromLibrary(entry) {
       const data = await pollJob(url, job_id);
       await finishProgress(['sep', 'midi', 'tab'], 0);
       lastJobId = data.job_id;
-      resultFile.bass = data.name || entry.name;
+      resultTitle.bass = titleOf(library.entries.find(x => x.id === entry.id) || entry);
       requestedModel = null;
       jobResult = true;
       openSettings(st);
@@ -1896,7 +2054,7 @@ function openFromLibrary(entry) {
       showError(t('err_prefix') + e.message);
     }
     loadLibrary();
-  });
+  }, title => renameSong(entry.id, title));
 }
 
 $('libFilter').addEventListener('input', renderLibrary);
@@ -1939,9 +2097,9 @@ renderTuning();
 
 function showSplit(data, backendUrl) {
   lastSplit = data;
-  const base = songName(resultFile.vocal) || 'audio';
-  $('downloadTargetBtn').onclick = () => downloadStem(backendUrl, data.target_id, `${base}_${data.target_label}.wav`);
-  $('downloadAccompBtn').onclick = () => downloadStem(backendUrl, data.accomp_id, `${base}_${data.accomp_label}.wav`);
+  const base = () => fileSafe(resultTitle.vocal) || 'audio';
+  $('downloadTargetBtn').onclick = () => downloadStem(backendUrl, data.target_id, `${base()}_${data.target_label}.wav`);
+  $('downloadAccompBtn').onclick = () => downloadStem(backendUrl, data.accomp_id, `${base()}_${data.accomp_label}.wav`);
   $('outputAudioTarget').src = backendUrl + '/download/' + data.target_id;
   $('outputAudioAccomp').src = backendUrl + '/download/' + data.accomp_id;
   renderSplit();
@@ -1951,7 +2109,7 @@ function showSplit(data, backendUrl) {
 
 function renderSplit() {
   if (!lastSplit) return;
-  $('splitTitle').textContent = $('splitTitle').title = songName(resultFile.vocal);
+  showName('splitTitle', resultTitle.vocal);
   $('splitMeta').textContent = t('stem_' + lastSplit.target_label);
   $('outputTargetLabel').textContent = t('name_' + lastSplit.target_label);
   $('outputAccompLabel').textContent = t('name_' + lastSplit.accomp_label);
@@ -1993,26 +2151,46 @@ function showTab(data) {
   showTabDownloads(data);
 }
 
-// Nagłówek utworu: tytuł, jedna linia parametrów i — tylko gdy trzeba — ostrzeżenia
+// Skala stroika: środek to A=440, skrajne kreski to ±50 centów, wskazówka to strój nagrania
+function tunerScale(cents) {
+  const x = c => 56 + c * 1.04, to = x(Math.max(-50, Math.min(50, cents))), from = x(0);
+  let ticks = '';
+  for (let c = -50; c <= 50; c += 10) if (c) ticks += `<line x1="${x(c)}" x2="${x(c)}" y1="${c % 50 ? 7 : 4}" y2="12"/>`;
+  return `<svg class="tuner" viewBox="0 0 112 24" aria-hidden="true"><rect class="off" x="${Math.min(from, to)}" y="2" width="${Math.abs(to - from)}" height="10"/>${ticks}` +
+         `<line class="zero" x1="${from}" x2="${from}" y1="0" y2="12"/><rect x="${to - 1.5}" y="0" width="3" height="12" rx="1"/><text x="${from}" y="22">A=440</text></svg>`;
+}
+
+// Nagłówek utworu: nazwa, parametry w jednym stylu i — tylko gdy trzeba — ostrzeżenia
 function renderTabMeta() {
   const data = lastTabResult;
   if (!data) return;
   const td = data.tab_data, n = data.note_count || 0;
   const tuning = (data.tuning || 'E,A,D,G').split(',').map(x => normNote(x) || x);
-  const meta = [Math.round(data.bpm || 0) + ' BPM', data.time_sig ? data.time_sig + '/4' : ''];
+  const box = $('tabMeta');
+  box.innerHTML = '';
+  const fact = (html, hint = '') => {
+    const el = document.createElement('span');
+    el.className = 'fact';
+    el.innerHTML = html;
+    el.title = hint;
+    box.appendChild(el);
+  };
+  fact(`<b>${Math.round(data.bpm || 0)}</b> BPM`, t('fact_tempo'));
+  if (data.time_sig) fact(`<b>${data.time_sig}/4</b>`, t('fact_meter'));
   if (td?.key && td.notes.length >= 8) {
     // strój obniżony: tonacja brzmiąca, a w nawiasie tonacja zapisu
     const shifted = td.tuning?.transpose && td.concert_key;
-    meta.push(keyName(shifted ? td.concert_key : td.key) + (shifted ? ` (${t('meta_written')}${keyName(td.key)})` : ''));
+    fact(`<b>${keyName(shifted ? td.concert_key : td.key)}</b>` + (shifted ? ` (${t('meta_written')}${keyName(td.key)})` : ''), t('fact_key'));
   }
-  if (tuningPreset(tuning)?.id !== 'std') meta.push(tuningLabel(tuning));
-  meta.push(t('notes_' + new Intl.PluralRules(currentLang).select(n)).replace('{n}', n), fmtDuration(data.duration));
-  if (Math.abs(data.tuning_cents || 0) >= 10) {
-    const c = Math.round(data.tuning_cents);
-    meta.push(t('meta_rec_tuning').replace('{x}', (c > 0 ? '+' : '') + c));
+  const cents = Math.round(data.tuning_cents || 0);
+  if (Math.abs(cents) >= 10) {
+    const text = (cents > 0 ? '+' : '−') + Math.abs(cents);
+    fact(`${tunerScale(cents)}<b>${text}</b> ct`, t('fact_pitch').replace('{x}', text).replace('{hz}', Math.round(440 * 2 ** (cents / 1200))));
   }
-  $('songTitle').textContent = $('songTitle').title = songName(resultFile.bass);
-  $('tabMeta').textContent = meta.filter(Boolean).map(x => x.replace(/ /g, '\u00a0')).join(' · ');
+  if (tuningPreset(tuning)?.id !== 'std') fact(tuningLabel(tuning));
+  fact(t('notes_' + new Intl.PluralRules(currentLang).select(n)).replace('{n}', n));
+  fact(fmtDuration(data.duration));
+  showName('songTitle', resultTitle.bass);
 
   const warn = $('tabWarn');
   warn.innerHTML = '';
@@ -2065,7 +2243,8 @@ function showTabDownloads(data) {
 
 // Copy / download — w przeglądarce zwykłe pobieranie, w BassLift.app natywne „Zapisz jako”
 const bridge = () => (IN_APP && window.pywebview && window.pywebview.api) || null;
-const baseName = fallback => songName(resultFile.bass) || fallback;
+const fileSafe = s => s.replace(/[\/\\:*?"<>|\x00-\x1f]+/g, '-').replace(/^\.+/, '').trim();  // nazwa utworu może mieć znaki niedozwolone w plikach
+const baseName = fallback => fileSafe(resultTitle.bass) || fallback;
 
 async function saveBlob(filename, blob) {
   if (bridge()) {
@@ -2199,14 +2378,15 @@ function updateScreen() {
   }
   $('engineHint').hidden = inSetup;
   if (pendingFile()) {
-    $('fileName').textContent = songName(selectedFile.name);
+    showName('fileName', titleOf(selectedFile));
     $('fileSize').textContent = `${(selectedFile.name.match(/\.([^.]+)$/)?.[1] || 'audio').toUpperCase()} · ${fmtSize(selectedFile.size)}`;
   }
-  $('workTitle').textContent = jobName;
+  showName('workTitle', jobName);
   renderSetupSummary();
   renderGridHint();
   checkRunnable();
   if (now !== before) {
+    moveNameEdit(now);
     renderLibrary();
     if (now === 'result' && currentMode === 'bass') renderTabView();
   }

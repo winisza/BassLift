@@ -146,6 +146,15 @@ def run(window, out: Path, save_dir: Path):
         js("loadLibrary()")
         time.sleep(0.5)
         report["library_entries"] = js("library.entries.map(e => e.name)")
+        # zmiana nazwy dwuklikiem: [pole z zaznaczoną nazwą, nagłówek, lista, nazwa pliku w bibliotece]
+        report["rename"] = [js("""(() => { document.getElementById('songTitle').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+          const i = document.activeElement, r = i.className === 'name-input' && i.selectionEnd === i.value.length;
+          i.value = 'Próba / 2.0'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return r; })()""")]
+        time.sleep(0.5)
+        js("loadLibrary()")
+        time.sleep(0.5)
+        report["rename"] += js("""[document.getElementById('songTitle').textContent, document.querySelector('.lib-name').textContent,
+          library.entries[0].name]""")
         js("window.__libT = performance.now(); window.__libDone = false; "
            "openFromLibrary(library.entries[0]).then(() => { window.__libT = performance.now() - window.__libT; window.__libDone = true; })")
         for _ in range(100):

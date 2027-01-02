@@ -311,6 +311,8 @@ class JobStore:
                       **({"mix": f"/api/library/{p['library_id']}/original"} if p.get("library_id") else {})},
             "library_id": p.get("library_id"),
             "name": p.get("name"),
+            "title": ((self.library.meta(p["library_id"]) or {}).get("title")
+                      if self.library and p.get("library_id") else None),
         }
 
     def _run_separate(self, job: Job):

@@ -302,6 +302,7 @@ def test_library_is_closed_to_other_websites(tmp_path, monkeypatch):
         assert client.get(f"/api/library/{entry}/original", headers=h).status_code == 403
         assert client.post(f"/api/library/{entry}/open", headers=h).status_code == 403
         assert client.post("/api/library/limit", data={"limit_gb": "0.5"}, headers=h).status_code == 403
+        assert client.post(f"/api/library/{entry}/rename", data={"title": "x"}, headers=h).status_code == 403
         assert client.delete(f"/api/library/{entry}", headers=h).status_code == 403
     assert client.get("/api/library", headers={"Host": "evil.example:47831"}).status_code == 403
     assert lib.meta(entry) and not (lib.root / "settings.json").exists()
@@ -311,6 +312,31 @@ def test_library_is_closed_to_other_websites(tmp_path, monkeypatch):
     assert client.get("/api/library", headers={"Host": "localhost:8000"}).status_code == 200
     assert client.get("/health", headers={"Origin": "https://tool.example"}).status_code == 200
     assert client.delete(f"/api/library/{entry}", headers={"Origin": "http://127.0.0.1:47831"}).status_code == 200
+
+
+def test_library_rename(tmp_path, fake_models, monkeypatch):
+    """Tytuł przeżywa ponowne otwarcie, zmianę ustawień i separację innym modelem; nazwa pliku zostaje."""
+    from fastapi.testclient import TestClient
+    import server
+    store = lib_store(tmp_path)
+    song = lambda: upload_named(tmp_path, "a.wav")
+    first = store.submit("extract", song(), params(name="Song.wav"), wait=True)
+    lib_id, name = first.result["library_id"], first.result["name"]
+    assert first.result["title"] is None
+    monkeypatch.setattr(server, "library", store.library)
+    client = TestClient(server.app, base_url="http://127.0.0.1:47831")
+    url = f"/api/library/{lib_id}/rename"
+    assert client.post(url, data={"title": "  Żółć\n vol. 2 / demo "}).json()["title"] == "Żółć vol. 2 / demo"
+    for bad in ("", "  \t ", "x" * 201):
+        assert client.post(url, data={"title": bad}).status_code in (400, 422)
+    assert client.post(f"/api/library/{'0' * 24}/rename", data={"title": "x"}).status_code == 404
+    assert client.post("/api/library/zly-numer/rename", data={"title": "x"}).status_code == 404
+    jobs_after = [store.open_library(lib_id, params(), wait=True), store.retranscribe(first, params(slider=60), wait=True),
+                  store.submit("extract", song(), params(name="Song.wav", demucs_model="htdemucs_ft"), wait=True)]
+    for job in jobs_after:
+        assert job.state == "done" and job.result["title"] == "Żółć vol. 2 / demo"
+    entry = client.get("/api/library").json()["entries"][0]
+    assert entry["title"] == "Żółć vol. 2 / demo" and entry["name"] == name
 
 
 def test_library_keeps_any_file_name(tmp_path, monkeypatch):
