@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Ideas under consideration (no commitments):
+
+- Web UI hosted version (no local backend needed)
+
+## [0.6.1] - 2027-01-02
+
+QoL update: the score follows the music, repeated bars can be written as repeats, songs can be renamed in place, and the song header is easier to read.
+
 ### Added
 
 - **Repeats**: a switch in *Tuning and notation* writes repeated bars once, like printed music: repeat signs with `×2`, `×3`…, first and second endings, and multi-bar rests. Only bars with the same notes at the same places are folded (note lengths may differ). During playback the label counts the passes (`2/4`), and the cursor, loops and clicks work on the folded score. Off by default; exported files are not changed. `tab_data` has `repeats`
@@ -20,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The score follows playback**: it never scrolled by itself, because the position of the current line was read in a way that does not exist for SVG. Now the playing line moves to the top with the next lines below it. A loop or a repeat that fits on the screen stays still, and after you scroll by hand the score waits 4 seconds before following again
 
-Ideas under consideration (no commitments):
+### Known limitations
 
-- Web UI hosted version (no local backend needed)
+- The tuner scale can be missing for a recording that is off by up to about a third of a semitone: the offset is shown only when correcting it makes the note detector surer of the pitches
 
 ## [0.6.0] - 2026-12-31
 
@@ -213,7 +221,8 @@ Major update: neural transcription engine (CREPE) alongside librosa pyin, one-cl
 - **Audio kept playing after tab switch / new extraction** — players were hidden via class removal but the underlying `<audio>` was never paused. Introduced `stopAllAudio()` and called it from: Run button handler, `applyMode()` (tab switch), and `fileRemove` handler
 - **Two players could play simultaneously** — added `play` listeners on every `<audio>` that pause all others on start, so a new player always stops the previous one
 
-[Unreleased]: https://github.com/winisza/BassLift/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/winisza/BassLift/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/winisza/BassLift/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/winisza/BassLift/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/winisza/BassLift/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/winisza/BassLift/compare/v0.3.0...v0.4.0

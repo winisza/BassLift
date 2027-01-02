@@ -40,10 +40,14 @@ MAKE_WAV = r"""
 """
 
 
+SET_VIEW = """(() => { const box = document.getElementById('repeatsToggle');
+  setScoreView('%s'); if (box.checked !== %s) box.click(); })()"""
+
+
 def run(window, out: Path, save_dir: Path):
     """Klika po UI w oknie aplikacji i zapisuje raport JSON; na koniec zamyka okno."""
     js = window.evaluate_js
-    report, t0 = {}, time.time()
+    report, t0, prefs = {}, time.time(), None
     try:
         while js("document.readyState") != "complete" or not js("!!(window.pywebview && window.pywebview.api)"):
             time.sleep(0.2)
@@ -67,6 +71,9 @@ def run(window, out: Path, save_dir: Path):
         # po wyniku: przeglądarka wczytuje czcionkę dopiero, gdy ekran jej używa
         report["fonts_ok"] = js("document.fonts.check('16px \"DM Sans\"') && document.fonts.check('16px \"Space Mono\"')")
         report["song_header"] = js("['songTitle', 'tabMeta', 'tabWarn'].map(id => document.getElementById(id).textContent)")
+        # zbudowana aplikacja ma tu ustawienia użytkownika: na czas testu TAB ze wszystkimi taktami, na koniec z powrotem
+        prefs = js("[scoreView, document.getElementById('repeatsToggle').checked]")
+        js(SET_VIEW % ("tab", "false"))
         tab = js("tabData") or ""
         report["tab_first_lines"] = tab.splitlines()[:6]
         # tabulatura graficzna: numer progu dla każdej nuty, łamanie wierszy przy zmianie okna
@@ -176,5 +183,8 @@ def run(window, out: Path, save_dir: Path):
         report["saved"] = {p.name: p.stat().st_size for p in save_dir.iterdir()}
     except Exception as e:  # raport zamiast wiszącego okna
         report["exception"] = repr(e)
+    if prefs:
+        js(SET_VIEW % (prefs[0], json.dumps(prefs[1])))
+        report["prefs_restored"] = js("[localStorage.getItem('basslift_view'), !!localStorage.getItem('basslift_repeats')]") == prefs
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False))
     window.destroy()
