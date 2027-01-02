@@ -27,6 +27,7 @@ QoL update: the score follows the music, repeated bars can be written as repeats
 ### Fixed
 
 - **The score follows playback**: it never scrolled by itself, because the position of the current line was read in a way that does not exist for SVG. Now the playing line moves to the top with the next lines below it. A loop or a repeat that fits on the screen stays still, and after you scroll by hand the score waits 4 seconds before following again
+- `scripts/build_macos_app.sh` kept the old version number in the app when it updated an existing build
 
 ### Known limitations
 
