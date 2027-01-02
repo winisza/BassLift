@@ -58,6 +58,9 @@ done
 APP_DIR=build/basslift/macos/app
 if [ -d "$APP_DIR" ]; then
   "$BRIEFCASE" update macOS --update-requirements --update-resources --no-input
+  # `update` nie odświeża Info.plist, więc po zmianie wersji zostałby w nim stary numer
+  VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+  plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP_DIR/BassLift.app/Contents/Info.plist"
 else
   "$BRIEFCASE" create macOS --no-input
 fi

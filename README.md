@@ -18,9 +18,9 @@ On a Mac with Apple Silicon it runs as a native app (**BassLift.app**); on Windo
 
 *Notation and tab in one system: bars 8–9 are looped and the backing track plays without bass at 75% speed.*
 
-![BassLift in the light theme: bass tab with rhythm marks, and the tuning and notation panel next to it](docs/screenshot-tab.png)
+![BassLift in the light theme: bass tab with repeat signs and a tuner scale in the song header, and the tuning and notation panel next to it](docs/screenshot-tab.png)
 
-*Tab with rhythm, hammer-ons, pull-offs and a dead note; tuning, rhythm grid and note detection are in the panel on the right.*
+*Repeated bars written as repeats, with first and second endings; the red `2/2` counts the passes during playback. The header shows that this recording is 45 cents above A=440.*
 
 The songs in the pictures come from [BabySlakh](https://zenodo.org/records/4603870), a part of Slakh2100 (CC BY 4.0), transcribed by BassLift without corrections.
 
@@ -154,7 +154,7 @@ A self-contained app with a native window: after building it you need no Python,
 scripts/build_macos_app.sh
 ```
 
-About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.6.0.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
+About 2 minutes (Python 3.10+ is needed only for the build tools, ~2 GB disk in `build/`). Then open `dist/BassLift-0.6.1.dmg` (~350 MB) and drag **BassLift** into Applications. Launch it like any other app.
 
 - Models are downloaded on first use (~900 MB) into the same caches the launcher uses (`~/.cache/…`), so both share them.
 - Saving tab/MIDI/MusicXML/WAV opens a native "Save as" dialog; copy goes to the system clipboard.
@@ -188,12 +188,16 @@ Development mode with auto-reload: `uvicorn server:app --reload --port 8000`.
 
 The window works like a desktop app: your library in a sidebar, the song filling the rest of the window, the player and metronome in one bar at the bottom — no page scrolling. Click *New song* or drop a file anywhere on the window, check the separation and tuning, and make the tab; the previous result stays one click away. The progress screen shows the real progress of separation and pitch tracking.
 
+Double-click a song name to change it, as in Finder: in the song header, in the library, before the transcription or while it runs (Enter saves, Esc cancels, F2 from the keyboard). The header shows tempo, time signature and key; when the recording is clearly not at A=440, a small tuner scale shows how far off it is, so you can tune your bass to it.
+
 The result can be shown as **TAB**, **notation** (5-line staff in bass clef, key signature from the detected key, written an octave above sounding as usual for bass) or **notation + TAB** in one system. It is drawn like in a score — stems, beams, rests, ties across bar lines — and re-flows to the width of the window. The *Save* menu has everything: copy the tab as text, .txt, MusicXML, MIDI, isolated bass and backing without bass (WAV).
+
+The *Repeats* switch in *Tuning and notation* writes repeated bars once, as in printed music: repeat signs with `×2`, first and second endings, multi-bar rests. Bars are folded when their notes and note starts are the same; during playback the label shows the current pass (`2/4`). Exported files always contain every bar.
 
 **Practice player** at the bottom:
 
 - track: original, backing without bass (play along), or the isolated bass;
-- a cursor follows the music and highlights the note being played; click anywhere in the score to jump there;
+- a cursor follows the music and highlights the note being played, and the score scrolls with it (scroll by hand and it waits 4 seconds); click anywhere in the score to jump there;
 - drag across bars to loop them (Shift+click extends the loop, double-click loops one bar, click outside or Esc to clear);
 - tempo 50–120% without changing pitch;
 - *Synth* plays the transcription on top of the recording, so wrong notes are easy to hear; *Click with the song* in the metronome menu adds a click on the detected beats.
@@ -237,6 +241,7 @@ POST /api/jobs/{job_id}/retranscribe  → new job with other settings (threshold
                                         exports) — reuses separation and analysis, no Demucs re-run
 GET  /api/library                     → {entries: [{id, name, opened, size, settings, summary}], used, limit} (bytes)
 POST /api/library/{id}/open           → job from the library (same settings form as retranscribe) → {job_id}
+POST /api/library/{id}/rename         → change the song name (form: title); the file name stays
 GET  /api/library/{id}/original       → the original recording (player)
 DELETE /api/library/{id}              → remove a song from the library
 POST /api/library/limit               → set the size limit (form: limit_gb)

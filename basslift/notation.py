@@ -306,7 +306,8 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
     `out` — "low"/"high", gdy nuty nie da się zagrać w tym stroju (wtedy `fret` = None).
     `key` to tonacja zapisu (w stroju obniżonym przesunięta o `tuning.transpose`),
     `concert_key` — tonacja brzmiąca.
-    Pauzy wypełniają luki; `beat_times` to czasy kolejnych beatów od „raz” taktu 1."""
+    Pauzy wypełniają luki; `beat_times` to czasy kolejnych beatów od „raz” taktu 1.
+    `repeats` — powtarzające się takty (find_repeats); nuty i takty są zawsze wszystkie."""
     info = tuning_info(tuning_list)
     open_, shift = info["open"], info["transpose"]
     bpb = grid.beats_per_bar
@@ -363,7 +364,64 @@ def tab_data(notes: List[Dict], grid: BeatGrid, tuning_list: List[str],
             "grid": QUANT_LABELS.get(quantize_mode, "1/16"), "notes": placed, "rests": rests,
             "key": key, "concert_key": concert_key, "tuning": info,
             "out_of_range": sum(1 for n in placed if n["out"]),
+            "repeats": find_repeats(_bar_contents(placed, n_bars)),
             "beat_times": [round(float(t), 4) for t in np.atleast_1d(beat_times)]}
+
+
+MAX_REPEAT = 16            # taktów — najdłuższy szukany fragment
+REPEAT_COST, ENDING_COST = 1.0, 0.5   # w taktach: znak repetycji musi skracać zapis, a nie tylko go komplikować
+
+
+def _bar_contents(placed: List[Dict], n_bars: int) -> List[Tuple]:
+    """Treść taktu do porównań: początki nut i wysokości. Długości się nie liczą, bo rozpoznawanie myli je
+    najczęściej. Takt bez początku nuty jest pusty albo wypełniony nutą trzymaną z poprzedniego."""
+    bars, held = [[] for _ in range(n_bars)], {}
+    for n in placed:
+        bars[n["bar"]].append((n["pos"], "x" if n["mark"] == "x" else n["pitch"]))
+        held.update({t["bar"]: n["pitch"] for t in n["tail"]})
+    return [tuple(b) or ((("held", held[i]),) if i in held else ()) for i, b in enumerate(bars)]
+
+
+def find_repeats(contents: List[Tuple]) -> List[Dict]:
+    """Repetycje skracające zapis najbardziej (programowanie dynamiczne od końca utworu):
+      {"bar", "len", "times", "ending"} — `len` taktów od `bar` granych `times` razy; gdy `ending` > 0,
+          ostatni raz ma inne zakończenie tej długości (volty: wspólna część, 1. i 2. zakończenie),
+      {"bar", "rest"} — kilka pustych taktów z rzędu (pauza wielotaktowa)."""
+    n = len(contents)
+    cost: List[float] = [0.0] * (n + 1)
+    pick: List[Optional[Dict]] = [None] * n
+
+    def offer(i, c, item):
+        if c < cost[i]:
+            cost[i], pick[i] = c, item
+
+    for i in range(n - 1, -1, -1):
+        cost[i] = cost[i + 1] + 1
+        if not contents[i]:
+            j = next((j for j in range(i, n) if contents[j]), n)
+            if j - i > 1:
+                offer(i, cost[j] + 1, {"bar": i, "rest": j - i})
+        for size in range(1, min(MAX_REPEAT, (n - i) // 2) + 1):
+            block = contents[i:i + size]
+            if not any(block):
+                continue
+            times = 1
+            while contents[i + times * size:i + (times + 1) * size] == block:
+                times += 1
+                offer(i, cost[i + times * size] + size + REPEAT_COST,
+                      {"bar": i, "len": size, "times": times, "ending": 0})
+            end = i + (times + 1) * size
+            for ending in range(1, min(2, size - 2) + 1):
+                if end <= n and contents[i + times * size:end - ending] == block[:-ending]:
+                    offer(i, cost[end] + size + ending + REPEAT_COST + ENDING_COST,
+                          {"bar": i, "len": size, "times": times + 1, "ending": ending})
+    out, i = [], 0
+    while i < n:
+        item = pick[i]
+        if item:
+            out.append(item)
+        i += 1 if not item else item["rest"] if "rest" in item else item["len"] * item["times"]
+    return out
 
 
 def _value(divs: int) -> Dict:

@@ -40,10 +40,14 @@ MAKE_WAV = r"""
 """
 
 
+SET_VIEW = """(() => { const box = document.getElementById('repeatsToggle');
+  setScoreView('%s'); if (box.checked !== %s) box.click(); })()"""
+
+
 def run(window, out: Path, save_dir: Path):
     """Klika po UI w oknie aplikacji i zapisuje raport JSON; na koniec zamyka okno."""
     js = window.evaluate_js
-    report, t0 = {}, time.time()
+    report, t0, prefs = {}, time.time(), None
     try:
         while js("document.readyState") != "complete" or not js("!!(window.pywebview && window.pywebview.api)"):
             time.sleep(0.2)
@@ -67,6 +71,9 @@ def run(window, out: Path, save_dir: Path):
         # po wyniku: przeglądarka wczytuje czcionkę dopiero, gdy ekran jej używa
         report["fonts_ok"] = js("document.fonts.check('16px \"DM Sans\"') && document.fonts.check('16px \"Space Mono\"')")
         report["song_header"] = js("['songTitle', 'tabMeta', 'tabWarn'].map(id => document.getElementById(id).textContent)")
+        # zbudowana aplikacja ma tu ustawienia użytkownika: na czas testu TAB ze wszystkimi taktami, na koniec z powrotem
+        prefs = js("[scoreView, document.getElementById('repeatsToggle').checked]")
+        js(SET_VIEW % ("tab", "false"))
         tab = js("tabData") or ""
         report["tab_first_lines"] = tab.splitlines()[:6]
         # tabulatura graficzna: numer progu dla każdej nuty, łamanie wierszy przy zmianie okna
@@ -109,6 +116,23 @@ def run(window, out: Path, save_dir: Path):
         time.sleep(1.5)
         report["player_played"] = js("player.currentTime > beatToTime(4) + 0.5")
         js("player.pause(); player.muted = false")
+        # zapis przewija się za kursorem (niski panel: widać jeden system)
+        js("""(() => { const v = document.getElementById('tabView'); v.style.flex = 'none'; v.style.height = '170px';
+          v.scrollTop = 0; seekTo(beatToTime((scoreLayout.bars.filter(b => b.sys === 0).length) * scoreLayout.beatsPerBar) - 0.4);
+          player.muted = true; player.play(); })()""")
+        time.sleep(2.0)
+        report["score_follows_playback"] = js("""(() => { const v = document.getElementById('tabView').getBoundingClientRect(),
+          c = document.getElementById('playCursor').getBoundingClientRect();
+          return [scoreLayout.systems.length > 1, document.getElementById('tabView').scrollTop > 20, c.top >= v.top - 1 && c.bottom <= v.bottom + 1]; })()""")
+        js("""(() => { const v = document.getElementById('tabView'); player.pause(); player.muted = false; v.style.flex = v.style.height = ''; })()""")
+        # repetycje: [takty w zapisie, takty utworu, napisy], po wyłączeniu wszystkie nuty wracają
+        report["repeats"] = js("""(() => { const box = document.getElementById('repeatsToggle'), was = box.checked;
+          const set = on => { if (box.checked !== on) box.click(); };
+          set(true);
+          const r = [scoreLayout.bars.length, tabDataView.bars, [...document.querySelectorAll('#tabView .t-rep')].map(x => x.textContent)];
+          set(false);
+          r.push(document.querySelectorAll('#tabView .t-fret').length === tabDataView.notes.length);
+          set(was); return r; })()""")
 
         # strój z listy: 5 strun przelicza TAB (bez nowej separacji), potem powrót do stroju sprzed testu
         def wait_strings(notes):
@@ -129,6 +153,15 @@ def run(window, out: Path, save_dir: Path):
         js("loadLibrary()")
         time.sleep(0.5)
         report["library_entries"] = js("library.entries.map(e => e.name)")
+        # zmiana nazwy dwuklikiem: [pole z zaznaczoną nazwą, nagłówek, lista, nazwa pliku w bibliotece]
+        report["rename"] = [js("""(() => { document.getElementById('songTitle').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+          const i = document.activeElement, r = i.className === 'name-input' && i.selectionEnd === i.value.length;
+          i.value = 'Próba / 2.0'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return r; })()""")]
+        time.sleep(0.5)
+        js("loadLibrary()")
+        time.sleep(0.5)
+        report["rename"] += js("""[document.getElementById('songTitle').textContent, document.querySelector('.lib-name').textContent,
+          library.entries[0].name]""")
         js("window.__libT = performance.now(); window.__libDone = false; "
            "openFromLibrary(library.entries[0]).then(() => { window.__libT = performance.now() - window.__libT; window.__libDone = true; })")
         for _ in range(100):
@@ -150,5 +183,8 @@ def run(window, out: Path, save_dir: Path):
         report["saved"] = {p.name: p.stat().st_size for p in save_dir.iterdir()}
     except Exception as e:  # raport zamiast wiszącego okna
         report["exception"] = repr(e)
+    if prefs:
+        js(SET_VIEW % (prefs[0], json.dumps(prefs[1])))
+        report["prefs_restored"] = js("[localStorage.getItem('basslift_view'), !!localStorage.getItem('basslift_repeats')]") == prefs
     out.write_text(json.dumps(report, indent=1, ensure_ascii=False))
     window.destroy()

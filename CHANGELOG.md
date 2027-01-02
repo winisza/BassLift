@@ -11,6 +11,28 @@ Ideas under consideration (no commitments):
 
 - Web UI hosted version (no local backend needed)
 
+## [0.6.1] - 2027-01-02
+
+QoL update: the score follows the music, repeated bars can be written as repeats, songs can be renamed in place, and the song header is easier to read.
+
+### Added
+
+- **Repeats**: a switch in *Tuning and notation* writes repeated bars once, like printed music: repeat signs with `×2`, `×3`…, first and second endings, and multi-bar rests. Only bars with the same notes at the same places are folded (note lengths may differ). During playback the label counts the passes (`2/4`), and the cursor, loops and clicks work on the folded score. Off by default; exported files are not changed. `tab_data` has `repeats`
+- **Song names can be changed at any time**: double-click the name, as in Finder, in the song header, in the library, before the transcription starts or while it runs. Enter or a click elsewhere saves, Esc cancels, F2 starts from the keyboard. The name is used for exported files and kept when the same recording is added again; the library still shows the original file name in the tooltip and finds songs by both. API: `POST /api/library/{id}/rename`, results have `title`
+
+### Changed
+
+- **Song header**: tempo, time signature and key stand out in one common style, note count and length stay quiet. A recording that is not at A=440 shows a small tuner scale with the offset in cents; the tooltip gives the pitch in Hz
+
+### Fixed
+
+- **The score follows playback**: it never scrolled by itself, because the position of the current line was read in a way that does not exist for SVG. Now the playing line moves to the top with the next lines below it. A loop or a repeat that fits on the screen stays still, and after you scroll by hand the score waits 4 seconds before following again
+- `scripts/build_macos_app.sh` kept the old version number in the app when it updated an existing build
+
+### Known limitations
+
+- The tuner scale can be missing for a recording that is off by up to about a third of a semitone: the offset is shown only when correcting it makes the note detector surer of the pitches
+
 ## [0.6.0] - 2026-12-31
 
 BassNet, a note detector made for this app: note F1 on full mixes 0.71 → 0.92, on a real electric bass 0.76 → 0.96, in less than half the time on a CPU. Steadier bar lines, triplets and sixteenths in one song, fingering that follows the hand, playing techniques in the tab, and an interface reorganised around the song.
@@ -200,7 +222,8 @@ Major update: neural transcription engine (CREPE) alongside librosa pyin, one-cl
 - **Audio kept playing after tab switch / new extraction** — players were hidden via class removal but the underlying `<audio>` was never paused. Introduced `stopAllAudio()` and called it from: Run button handler, `applyMode()` (tab switch), and `fileRemove` handler
 - **Two players could play simultaneously** — added `play` listeners on every `<audio>` that pause all others on start, so a new player always stops the previous one
 
-[Unreleased]: https://github.com/winisza/BassLift/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/winisza/BassLift/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/winisza/BassLift/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/winisza/BassLift/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/winisza/BassLift/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/winisza/BassLift/compare/v0.3.0...v0.4.0

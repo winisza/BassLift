@@ -3,7 +3,8 @@
 Ponowne otwarcie tego samego nagrania (z listy albo przez ponowne wgranie) pomija separację
 i analizę — zostaje tylko szybki zapis tabulatury. Każdy utwór to katalog:
 
-    <id>/meta.json              nazwa, czasy, ostatnie ustawienia, podsumowanie wyniku
+    <id>/meta.json              nazwa pliku, tytuł nadany przez użytkownika (`title`), czasy,
+                                ostatnie ustawienia, podsumowanie wyniku
     <id>/original.<rozszerzenie>  nagranie (odtwarzacz: „Oryginał”)
     <id>/<model>/bass.flac      bas; backing.flac — podkład bez basu;
                                 source.flac — źródło transkrypcji, tylko gdy inne niż bas
@@ -195,6 +196,15 @@ class Library:
             if meta:
                 meta.update(settings=settings, summary=summary, opened=time.time())
                 _write_json(self._dir(entry_id) / "meta.json", meta)
+
+    def rename(self, entry_id: str, title: str) -> Optional[Dict]:
+        """Tytuł nadany przez użytkownika; nazwa pliku (`name`) zostaje. None, gdy utworu nie ma."""
+        with self._lock:
+            meta = self.meta(entry_id)
+            if meta:
+                meta["title"] = title
+                _write_json(self._dir(entry_id) / "meta.json", meta)
+            return meta
 
     def delete(self, entry_id: str) -> bool:
         with self._lock:
